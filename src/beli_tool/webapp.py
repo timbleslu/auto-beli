@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from beli_tool import __version__
 from beli_tool.ledger import Ledger
 from beli_tool.models import MatchedPlace
-from beli_tool.pipeline import Queue
+from beli_tool.pipeline import Queue, visit_id
 from beli_tool.places_client import PlacesError
 
 _INDEX = (Path(__file__).parent / "templates" / "index.html").read_text()
@@ -23,12 +23,21 @@ class AddedReq(BaseModel):
     name: str
     bucket: str
     rating: str | None = None
+    # The visits this settles, so they aren't matched to another place later.
+    visit_refs: list[str] = []
 
 
 class SkipReq(BaseModel):
-    place_id: str
+    """What to dismiss (or undo): a place, the visits behind a card, or both."""
+
+    place_id: str | None = None
+    visit_refs: list[str] = []
     name: str = ""
     bucket: str = ""
+
+    def ids(self) -> list[str]:
+        place = [self.place_id] if self.place_id else []
+        return place + [visit_id(r) for r in self.visit_refs]
 
 
 def _serialize(m: MatchedPlace) -> dict:
@@ -45,8 +54,10 @@ def _serialize(m: MatchedPlace) -> dict:
         "photo_count": m.raw.photo_count,
         "photo_ref": m.raw.photo_ref,
         "photo_refs": m.raw.photo_refs,
+        "why": m.match.why if m.match else None,
+        "visit_refs": m.visit_refs,
         "candidates": [
-            {"place_id": c.place_id, "name": c.name, "address": c.address}
+            {"place_id": c.place_id, "name": c.name, "address": c.address, "why": c.why}
             for c in m.candidates
         ],
     }
@@ -74,7 +85,9 @@ def _visible(items: list[MatchedPlace], handled: set[str]) -> list[dict]:
     for m in items:
         if m.match and m.match.place_id in handled:
             continue
-        if m.candidates and any(c.place_id in handled for c in m.candidates):
+        if m.status == "ambiguous" and any(c.place_id in handled for c in m.candidates):
+            continue
+        if any(visit_id(ref) in handled for ref in m.visit_refs):
             continue
         out.append(_serialize(m))
     return out
@@ -132,14 +145,16 @@ def create_app(
 
     @app.get("/api/queue")
     def get_queue(_=Depends(guard)) -> dict:
-        handled = ledger.handled_ids()
         q = state["queue"]
         return {
             "version": __version__,
             "can_rescan": rebuild is not None,
-            "want_to_try": _visible(q.want_to_try, handled),
-            "been": _visible(q.been, handled),
-            "review": _visible(q.review, handled),
+            # Beli asks for the rating itself; ask here only if it gets logged.
+            "log_ratings": obsidian_log is not None,
+            "want_to_try": _visible(q.want_to_try, ledger.handled_ids()),
+            "been": _visible(q.been, ledger.handled_ids("been")),
+            "review": [_serialize(m) for m in q.review],
+            "left_out": q.left_out,
         }
 
     @app.post("/api/rescan")
@@ -165,6 +180,8 @@ def create_app(
     def added(req: AddedReq, _=Depends(guard)) -> dict:
         # Ledger first: it's the source of truth, the vault note is the mirror.
         ledger.mark_added(req.place_id, req.name, req.bucket, req.rating)
+        for ref in req.visit_refs:
+            ledger.mark_dismissed(visit_id(ref), req.name, req.bucket)
         log.info(
             "added: %s (%s) rating=%s id=%s",
             req.name, req.bucket, req.rating or "-", req.place_id,
@@ -180,8 +197,16 @@ def create_app(
 
     @app.post("/api/skip")
     def skip(req: SkipReq, _=Depends(guard)) -> dict:
-        ledger.mark_dismissed(req.place_id, req.name, req.bucket)
-        log.info("skipped: %s id=%s", req.name or "-", req.place_id)
+        for id_ in req.ids():
+            ledger.mark_dismissed(id_, req.name, req.bucket)
+        log.info("skipped: %s ids=%s", req.name or "-", req.ids())
+        return {"ok": True}
+
+    @app.post("/api/undo")
+    def undo(req: SkipReq, _=Depends(guard)) -> dict:
+        for id_ in req.ids():
+            ledger.undo(id_)
+        log.info("undone: %s ids=%s", req.name or "-", req.ids())
         return {"ok": True}
 
     return app

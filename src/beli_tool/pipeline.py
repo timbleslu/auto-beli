@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 
 from beli_tool.ledger import Ledger
-from beli_tool.matcher import match_maps_place, match_photo_cluster
+from beli_tool.matcher import Save, SavedPlaces, match_maps_place, match_photo_cluster
 from beli_tool.models import MatchedPlace, RawPlace
+
+# Photographed on this many different days = home or work, not a restaurant.
+_HOME_DAYS = 15
+_GALLERY_CAP = 6
 
 
 @dataclass
@@ -12,6 +18,13 @@ class Queue:
     want_to_try: list[MatchedPlace] = field(default_factory=list)
     been: list[MatchedPlace] = field(default_factory=list)
     review: list[MatchedPlace] = field(default_factory=list)
+    # Visits not suggested, by reason, so nothing disappears unannounced.
+    left_out: dict[str, int] = field(default_factory=dict)
+
+
+def visit_id(photo_ref: str) -> str:
+    """Ledger key for dismissing one visit rather than a whole place."""
+    return f"visit:{photo_ref}"
 
 
 def build_queue(
@@ -20,36 +33,120 @@ def build_queue(
     client,
     ledger: Ledger,
     on_progress=None,
+    max_visits: int | None = None,
 ) -> Queue:
-    handled = ledger.handled_ids()
     q = Queue()
-    total = len(maps_places) + len(photo_raws)
+    ledger.date_saves(maps_places)
+    total = len(maps_places) + min(len(photo_raws), max_visits or len(photo_raws))
     done = 0
 
+    wanted: list[MatchedPlace] = []
     for raw in maps_places:
         m = match_maps_place(raw, client)
-        if m.status == "no_match":
-            q.review.append(m)
-        elif m.status == "confident" and m.match and m.match.place_id in handled:
-            pass  # already handled: skip, but still count toward progress
-        else:
-            # confident-and-unhandled, or ambiguous: the latter has no .match
-            # to dedupe on, so webapp._visible filters it by candidate instead.
-            q.want_to_try.append(m)
+        (q.review if m.status == "no_match" else wanted).append(m)
         done += 1
         if on_progress:
             on_progress(done, total)
 
-    for raw in photo_raws:
-        m = match_photo_cluster(raw, client)
+    # Every save counts as evidence, resolved or not, handled or not.
+    saved = SavedPlaces([Save(m.raw, m.match) for m in wanted + q.review])
+    handled = ledger.handled_ids("been")
+    fresh = [r for r in photo_raws if not any(visit_id(ref) in handled for ref in r.photo_refs)]
+    visits, q.left_out = select_visits(fresh, saved, max_visits)
+    total = len(maps_places) + len(visits)
+
+    been: list[MatchedPlace] = []
+    for raw in visits:
+        m = match_photo_cluster(raw, client, saved)
         if m.status == "no_match":
             q.review.append(m)
-        elif m.status == "confident" and m.match and m.match.place_id in handled:
-            pass  # already handled: skip, but still count toward progress
-        else:
-            q.been.append(m)
+        elif not (m.match and m.match.place_id in handled):
+            # An ambiguous card has no .match to dedupe on; webapp._visible
+            # filters it by candidate instead.
+            been.append(m)
         done += 1
         if on_progress:
             on_progress(done, total)
+    q.been = _one_card_per_place(been)
 
+    # Already suggested for ranking, or already dealt with: not "to try".
+    skip = ledger.handled_ids() | {m.match.place_id for m in q.been if m.match}
+    for m in wanted:
+        if m.match:
+            if m.match.place_id in skip:
+                continue
+            skip.add(m.match.place_id)  # the same place can be on two lists
+        q.want_to_try.append(m)
     return q
+
+
+def select_visits(
+    raws: list[RawPlace], saved: SavedPlaces, max_visits: int | None = None
+) -> tuple[list[RawPlace], dict[str, int]]:
+    """Pick the visits worth a lookup: near a saved place first, then newest."""
+    # No food label anywhere means the labels can't be read (macOS version,
+    # other language), not that nobody ever ate.
+    labels_work = any(r.food for r in raws)
+    days: dict[tuple, set[date]] = defaultdict(set)
+    for r in raws:
+        days[_block(r)].add(r.visit_date)
+
+    near_saved, other = [], []
+    left_out = {"home": 0, "no_food": 0, "older": 0}
+    for r in raws:
+        food = r.food or not labels_work or r.food is None
+        by_save = any(
+            d <= 60 or s.closeness(r.visit_date) >= 0.5 for d, s in saved.near(r.lat, r.lon)
+        )
+        if len(days[_block(r)]) >= _HOME_DAYS and not (by_save and food):
+            left_out["home"] += 1
+        elif by_save:
+            near_saved.append(r)
+        elif food:
+            other.append(r)
+        else:
+            left_out["no_food"] += 1
+
+    def newest_first(items):
+        return sorted(items, key=lambda r: r.visit_date or date.min, reverse=True)
+
+    picked = newest_first(near_saved) + newest_first(other)
+    if max_visits and len(picked) > max_visits:
+        left_out["older"] = len(picked) - max_visits
+        picked = picked[:max_visits]
+    return picked, {k: n for k, n in left_out.items() if n}
+
+
+def _block(r: RawPlace) -> tuple[float, float]:
+    return round(r.lat, 3), round(r.lon, 3)  # roughly a 100 m square
+
+
+def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
+    """Merge repeat visits, then put the best-evidenced suggestions on top."""
+    groups: dict[object, list[MatchedPlace]] = defaultdict(list)
+    for m in items:
+        key = m.match.place_id if m.match else frozenset(c.place_id for c in m.candidates)
+        groups[key].append(m)
+
+    cards = []
+    for group in groups.values():
+        group.sort(key=lambda m: m.raw.visit_date or date.min, reverse=True)
+        best = max(group, key=_strength)
+        refs = [ref for m in group for ref in m.raw.photo_refs]
+        raw = best.raw.model_copy(
+            update={
+                "photo_refs": refs[:_GALLERY_CAP],
+                "photo_ref": refs[0] if refs else best.raw.photo_ref,
+                "photo_count": sum(m.raw.photo_count for m in group),
+            }
+        )
+        visit_refs = [m.raw.photo_ref for m in group if m.raw.photo_ref]
+        cards.append(best.model_copy(update={"raw": raw, "visit_refs": visit_refs}))
+    # Saved places by strength of evidence; the rest newest first.
+    cards.sort(key=lambda m: (_strength(m), m.raw.visit_date or date.min), reverse=True)
+    return cards
+
+
+def _strength(m: MatchedPlace) -> float:
+    places = [m.match] if m.match else m.candidates
+    return max((round(c.score, 1) for c in places if c.why), default=0.0)

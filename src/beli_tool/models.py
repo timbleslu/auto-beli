@@ -16,7 +16,15 @@ class RawPlace(BaseModel):
     photo_ref: str | None = None
     photo_refs: list[str] = Field(default_factory=list)
     photo_count: int = 0
+    # Did Photos label any picture as food? None = no labels to go on.
+    food: bool | None = None
     source_list: str | None = None
+    url: str | None = None
+    exported: date | None = None  # date of the Takeout export it first shows up in
+    # When it was saved, as a window: equal when Google gave an exact date,
+    # apart when it's only known to fall between two exports, None if unknown.
+    saved_from: date | None = None
+    saved_to: date | None = None
 
 
 class PlaceCandidate(BaseModel):
@@ -25,6 +33,11 @@ class PlaceCandidate(BaseModel):
     address: str
     category: str
     distance_m: float | None = None
+    lat: float | None = None
+    lon: float | None = None
+    # Why it's suggested, e.g. "Starred, saved 3 days before". None if not saved.
+    why: str | None = None
+    score: float = 0.0
 
 
 class MatchedPlace(BaseModel):
@@ -32,4 +45,7 @@ class MatchedPlace(BaseModel):
     status: Literal["confident", "ambiguous", "no_match"]
     raw: RawPlace
     match: PlaceCandidate | None = None
+    # ambiguous: the contenders. confident: the runners-up, for "wrong place?".
     candidates: list[PlaceCandidate] = Field(default_factory=list)
+    # One photo per visit merged into this card; identifies the visits.
+    visit_refs: list[str] = Field(default_factory=list)

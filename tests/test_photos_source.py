@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from beli_tool.photos_source import OsxPhotosSource
+from beli_tool.photos_source import OsxPhotosSource, is_food
 
 
 class FakePhoto:
@@ -80,3 +80,28 @@ def test_probe_returns_none_when_library_opens(monkeypatch):
     src = OsxPhotosSource()
     monkeypatch.setattr(src, "_get_db", lambda: object())
     assert src.probe() is None
+
+
+def test_is_food_reads_labels_word_by_word():
+    assert is_food(["Outdoor", "Ice Cream"]) is True
+    assert is_food(["Barn", "Sky"]) is False  # "bar" inside "barn" is not a bar
+    assert is_food([]) is None  # not analysed yet: no evidence either way
+
+
+def test_unreadable_labels_do_not_stop_the_scan():
+    class NoLabels(FakePhoto):
+        @property
+        def labels(self):
+            raise OSError("search database missing")
+
+    src, _ = _source_with([NoLabels("a", 40.0, -73.0, datetime(2026, 1, 1))])
+    assert [p.food for p in src.points()] == [None]
+
+
+def test_a_second_scan_reopens_the_library(monkeypatch):
+    # osxphotos reads a snapshot, so without this Rescan can't see new photos.
+    src, _ = _source_with([])
+    src.points()
+    fresh = FakeDB([FakePhoto("new", 40.0, -73.0, datetime(2026, 1, 1))])
+    monkeypatch.setattr(src, "_get_db", lambda: src._db or fresh)
+    assert [p.id for p in src.points()] == ["new"]

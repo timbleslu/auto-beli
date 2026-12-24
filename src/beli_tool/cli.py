@@ -4,7 +4,6 @@ import logging
 import secrets
 import socket
 import sys
-from datetime import date
 
 import uvicorn
 from fastapi import FastAPI
@@ -25,6 +24,13 @@ from beli_tool.webapp import create_app
 
 
 log = logging.getLogger(__name__)
+
+
+_LEFT_OUT = {
+    "no_food": "no food in the photos, and not at a saved place",
+    "home": "a spot you photograph all the time, like home or work",
+    "older": "over the max_visits limit in config.toml",
+}
 
 
 def describe(cfg: Config) -> str:
@@ -61,19 +67,8 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger) -> Queue:
     photo_raws = collect_photos(photo_source)
     print(f"\r  {len(photo_raws)} photo visit(s) found.", flush=True)
 
-    if cfg.max_visits and len(photo_raws) > cfg.max_visits:
-        photo_raws.sort(key=lambda r: r.visit_date or date.min, reverse=True)
-        skipped = len(photo_raws) - cfg.max_visits
-        photo_raws = photo_raws[: cfg.max_visits]
-        print(
-            f"  Capping at the {cfg.max_visits} most recent visits "
-            f"({skipped} older skipped — raise max_visits in config.toml to include them).",
-            flush=True,
-        )
-
-    total = len(maps_places) + len(photo_raws)
     provider_name = "OpenStreetMap" if cfg.provider == "osm" else "Google Places"
-    print(f"Matching {total} place(s) with {provider_name}…", flush=True)
+    print(f"Matching with {provider_name}…", flush=True)
     log.info(
         "scan: %d saved place(s), %d photo visit(s)%s",
         len(maps_places),
@@ -85,22 +80,26 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger) -> Queue:
         photo_raws,
         client,
         ledger,
-        on_progress=lambda done, n: print(f"\r  {done}/{n}", end="", flush=True),
+        on_progress=lambda done, n: print(f"\r  {done}/{n}   ", end="", flush=True),
+        max_visits=cfg.max_visits,
     )
     print(flush=True)
+    for reason, n in queue.left_out.items():
+        print(f"  Left out {n} visit(s): {_LEFT_OUT[reason]}.", flush=True)
     hits = getattr(client, "hits", 0)
     if hits:
         print(f"  {hits} lookup(s) served from cache — no API charge.", flush=True)
     print(
-        f"Ready: {len(queue.want_to_try)} to try, {len(queue.been)} been, "
+        f"Ready: {len(queue.been)} to rank, {len(queue.want_to_try)} to try, "
         f"{len(queue.review)} unmatched.",
         flush=True,
     )
     log.info(
-        "ready: %d to try, %d been, %d unmatched (%d cached, %d billed lookups)",
-        len(queue.want_to_try),
+        "ready: %d to rank, %d to try, %d unmatched, left out %s (%d cached, %d new lookups)",
         len(queue.been),
+        len(queue.want_to_try),
         len(queue.review),
+        queue.left_out,
         hits,
         getattr(client, "calls", 0),
     )
@@ -154,9 +153,26 @@ def main(argv: list[str] | None = None) -> None:
         log.error("config: %s", e)
         raise
     log.info("config: %s", describe(cfg))
+    source = OsxPhotosSource(
+        since=cfg.since,
+        on_progress=lambda n: print(f"\r  scanned {n} photos…", end="", flush=True),
+    )
+    print("Opening your Photos library… this can take a minute.", flush=True)
+    probe_error = source.probe()
+    if probe_error is not None:  # macOS never prompts for this one
+        log.error("photos library unreadable (likely Full Disk Access): %s", probe_error)
+        print(
+            "\nCan't read your Photos library. Turn on Full Disk Access for the app you're "
+            "running this from (Terminal, iTerm, VS Code…):\n"
+            "  System Settings → Privacy & Security → Full Disk Access\n"
+            "Then quit and reopen that app and run this again.\n\n"
+            f"(details: {probe_error})",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
     token = secrets.token_urlsafe(8)
     try:
-        app, _ = build_app_from_config(cfg, token=token)
+        app, _ = build_app_from_config(cfg, photo_source=source, token=token)
     except PlacesError as e:  # setup mistake: print the fix, not a traceback
         log.error("places: %s", e)
         print(f"\n{e}\n", file=sys.stderr)

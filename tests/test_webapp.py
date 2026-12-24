@@ -222,3 +222,48 @@ def test_ambiguous_item_filtered_when_candidate_handled():
     assert {c["name"] for c in data["been"][0]["candidates"]} == {"Los Tacos No. 1", "Time Out Market"}
     client.post("/api/added", json={"place_id": "c1", "name": "Los Tacos No. 1", "bucket": "been", "rating": "loved"})
     assert client.get("/api/queue").json()["been"] == []
+
+
+def test_undo_brings_a_card_back():
+    client = TestClient(create_app(_queue(), Ledger(":memory:")))
+    client.post("/api/added", json={"place_id": "b1", "name": "Lilia", "bucket": "been"})
+    assert client.get("/api/queue").json()["been"] == []
+    client.post("/api/undo", json={"place_id": "b1"})
+    assert len(client.get("/api/queue").json()["been"]) == 1
+
+
+def test_none_of_these_dismisses_the_visit_not_the_places():
+    amb = MatchedPlace(
+        bucket="been", status="ambiguous", raw=RawPlace(source="photos", lat=40.72, lon=-73.98),
+        visit_refs=["v1", "v2"],
+        candidates=[PlaceCandidate(place_id="c1", name="A", address="", category="restaurant")],
+    )
+    led = Ledger(":memory:")
+    client = TestClient(create_app(Queue(been=[amb]), led))
+    client.post("/api/skip", json={"visit_refs": ["v1", "v2"], "bucket": "been"})
+    assert client.get("/api/queue").json()["been"] == []
+    assert not led.is_handled("c1")
+
+
+def test_runner_up_being_handled_does_not_hide_a_confident_card():
+    q = _queue()
+    q.been[0].candidates = [PlaceCandidate(place_id="x", name="Next door", address="", category="cafe")]
+    led = Ledger(":memory:")
+    led.mark_added("x", "Next door", "been")
+    assert len(TestClient(create_app(q, led)).get("/api/queue").json()["been"]) == 1
+
+
+def test_correcting_a_card_settles_its_visits():
+    # "Wrong place?" -> picked the deli next door. The visit is dealt with, so a
+    # rescan must not suggest Lilia for it again, but Lilia itself stays open.
+    q = _queue()
+    q.been[0].visit_refs = ["uuid-b1"]
+    q.been[0].candidates = [PlaceCandidate(place_id="deli", name="Deli", address="", category="cafe")]
+    led = Ledger(":memory:")
+    client = TestClient(create_app(q, led))
+    body = {"place_id": "deli", "name": "Deli", "bucket": "been", "visit_refs": ["uuid-b1"]}
+    client.post("/api/added", json=body)
+    assert client.get("/api/queue").json()["been"] == []
+    assert not led.is_handled("b1")
+    client.post("/api/undo", json=body)
+    assert led.handled_ids() == set()

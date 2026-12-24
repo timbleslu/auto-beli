@@ -14,7 +14,8 @@ def collect_photos(
     clusters = cluster_photos(source.points(), radius_m, time_gap_hours)
     raws: list[RawPlace] = []
     for c in clusters:
-        refs = [p.id for p in c.points]  # chronological (points are time-sorted)
+        # Chronological, food pictures first: they say where this was fastest.
+        refs = [p.id for p in sorted(c.points, key=lambda p: not p.food)]
         raws.append(
             RawPlace(
                 source="photos",
@@ -24,6 +25,7 @@ def collect_photos(
                 photo_count=c.count,
                 photo_ref=refs[0],
                 photo_refs=refs[:_GALLERY_CAP],
+                food=c.food,
             )
         )
     return raws

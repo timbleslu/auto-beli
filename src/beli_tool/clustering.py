@@ -23,6 +23,9 @@ class PhotoPoint:
     lat: float
     lon: float
     taken: datetime
+    # Photos' own labels: True = food in frame, False = labelled but no food,
+    # None = not labelled (yet), so no evidence either way.
+    food: bool | None = None
 
 
 @dataclass
@@ -40,6 +43,11 @@ class Cluster:
     @property
     def count(self) -> int:
         return len(self.points)
+
+    @property
+    def food(self) -> bool | None:
+        known = [p.food for p in self.points if p.food is not None]
+        return any(known) if known else None
 
     @property
     def earliest(self) -> datetime:

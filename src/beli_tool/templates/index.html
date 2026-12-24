@@ -5,19 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Beli staging</title>
 <style>
-  :root { --accent:#2f6fed; --bg:#f6f7f9; --card:#fff; --line:#e6e8eb; --muted:#6b7280; }
+  :root { --accent:#2f6fed; --bg:#f6f7f9; --card:#fff; --line:#e6e8eb; --muted:#5b6270; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display:none !important; }
   body { font-family: -apple-system, system-ui, sans-serif; margin:0; background:var(--bg); color:#111;
          padding-bottom: 40px; }
   header { position: sticky; top:0; z-index:5; background:rgba(246,247,249,.92);
            backdrop-filter: saturate(1.4) blur(8px); border-bottom:1px solid var(--line);
            padding: 12px 16px calc(12px + env(safe-area-inset-top)); }
   header h1 { font-size:18px; margin:0; font-weight:600; }
-  .tabs { margin-top:6px; display:flex; gap:8px; }
-  .tab { font-size:13px; color:var(--muted); background:#eceef1; padding:4px 10px; border-radius:999px; }
-  .tab b { color:#111; }
   main { max-width: 560px; margin: 0 auto; padding: 8px 14px; }
-  h2 { font-size:15px; font-weight:600; color:var(--muted); margin: 18px 4px 8px; text-transform:uppercase; letter-spacing:.04em; }
   .grid { display:flex; flex-direction:column; gap:14px; }
 
   .card { background:var(--card); border:1px solid var(--line); border-radius:16px; overflow:hidden;
@@ -34,8 +31,6 @@
   .dots { position:absolute; left:0; right:0; bottom:10px; display:flex; gap:6px; justify-content:center; pointer-events:none; }
   .dots i { width:6px; height:6px; border-radius:50%; background:rgba(255,255,255,.55); box-shadow:0 0 2px rgba(0,0,0,.45); transition:transform .12s; }
   .dots i.on { background:#fff; transform:scale(1.3); }
-  .pcount { position:absolute; left:10px; bottom:10px; background:rgba(0,0,0,.55); color:#fff;
-            font-size:12px; padding:3px 8px; border-radius:999px; backdrop-filter: blur(2px); }
   .check { position:absolute; top:10px; right:10px; width:30px; height:30px; border-radius:50%;
            background:rgba(255,255,255,.92); display:flex; align-items:center; justify-content:center;
            box-shadow:0 1px 3px rgba(0,0,0,.2); cursor:pointer; }
@@ -45,19 +40,27 @@
             justify-content:center; height:100%; }
 
   .body { padding: 12px 14px 14px; }
-  .name { font-size:17px; font-weight:600; line-height:1.25; }
-  .muted { color:var(--muted); font-size:13.5px; margin-top:2px; }
+  .name { font-size:21px; font-weight:650; line-height:1.2; }
+  .why { font-size:15px; margin-top:4px; }
+  .muted { color:var(--muted); font-size:14px; margin-top:4px; }
   .ratings { display:flex; gap:8px; margin:12px 0 6px; }
   .ratings button { flex:1; font-size:22px; padding:8px 0; border:1.5px solid var(--line);
                     border-radius:12px; background:#fff; cursor:pointer; }
   .ratings button.sel { border-color:var(--accent); background:#eef3fe; transform: scale(1.03); }
-  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
-  .actions button, .actions a { flex:1; min-width:96px; font-size:15px; padding:11px 10px; border:1px solid var(--line);
-                    border-radius:12px; background:#fff; cursor:pointer; font-weight:500;
-                    text-decoration:none; color:#111; display:flex; align-items:center; justify-content:center; }
-  .actions .openbeli { flex:1 1 100%; background:var(--accent); color:#fff; border-color:var(--accent); }
-  .actions .primary { background:#177a45; color:#fff; border-color:#177a45; }
-  .actions .ghost { color:var(--muted); }
+  .actions { display:flex; gap:8px; margin-top:12px; }
+  .btn { flex:1; min-height:46px; font:inherit; font-size:15px; font-weight:500; padding:10px 12px;
+         border:1px solid var(--line); border-radius:12px; background:#fff; color:#111; cursor:pointer;
+         text-decoration:none; display:flex; align-items:center; justify-content:center; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-size:17px; font-weight:600; }
+  .btn.quiet { color:var(--muted); }
+  .choices { display:flex; flex-direction:column; gap:8px; margin-top:12px; }
+  .choices .btn { flex:none; flex-direction:column; align-items:flex-start; text-align:left; }
+  .choices small { font-weight:400; color:var(--muted); }
+  .strip { display:flex; align-items:center; gap:12px; padding:6px 6px 6px 14px; font-size:15px; }
+  .strip span { flex:1; }
+  .strip .btn { flex:none; color:var(--accent); border:none; }
+  details { margin-top:22px; }
+  summary { font-size:15px; font-weight:600; color:var(--muted); padding:8px 4px; cursor:pointer; }
 
   #selbar { position: sticky; bottom: 0; z-index:6; display:none; gap:10px; align-items:center;
             background:#111; color:#fff; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
@@ -81,12 +84,8 @@
 <body>
 <header>
   <div class="top">
-    <h1>Beli staging</h1>
-    <button id="rescan" onclick="rescan()" hidden>Rescan</button>
-  </div>
-  <div class="tabs">
-    <span class="tab">Been <b id="been-count">0</b></span>
-    <span class="tab">Want to try <b id="want-count">0</b></span>
+    <h1 id="title">Beli staging</h1>
+    <button id="rescan" data-do="rescan" hidden>Rescan</button>
   </div>
 </header>
 
@@ -98,54 +97,214 @@
 
 <div id="selbar">
   <span class="grow"><b id="selcount">0</b> selected</span>
-  <button class="clear" onclick="clearSel()">Clear</button>
-  <button class="danger" onclick="skipSelected()">Skip selected</button>
+  <button class="clear" data-do="clear">Clear</button>
+  <button class="danger" data-do="skip-selected">Skip selected</button>
 </div>
 
 <script>
+const BELI = 'https://beli.app.link/';  // opens the app; there's no link to one place
+const LEFT_OUT = {
+  no_food: 'had no food in the photos',
+  home: 'were at a spot you photograph all the time',
+  older: 'were over the per-run limit',
+};
+const cards = new Map();  // card key -> queue item
 const selected = new Set();
+let toRank = 0;
+let logRatings = false;
 
-function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-function arg(s){ return (s||'').replace(/\\/g,'').replace(/'/g,'').replace(/\n/g,' '); }
+const $ = id => document.getElementById(id);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// Names come from map data anyone can edit, so escape for attributes too.
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); }
 
-async function load(){
-  selected.clear(); updateSelBar();
-  const q = await (await fetch('/api/queue')).json();
-  document.getElementById('been-count').textContent = q.been.length;
-  document.getElementById('want-count').textContent = q.want_to_try.length;
-  document.getElementById('ver').textContent = 'Beli staging v' + (q.version || '?');
-  document.getElementById('rescan').hidden = !q.can_rescan;
-  const root = document.getElementById('root');
-  root.className = '';
-  root.innerHTML =
-    section('Been — rank & add', q.been, true) +
-    section('Want to try', q.want_to_try, false) +
-    reviewSection(q.review);
-  initGalleries();
+async function post(path, body){
+  // keepalive: tapping "Rank in Beli" leaves the page while this is in flight.
+  const r = await fetch(path, {method:'POST', keepalive:true,
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {})});
+  if(!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `error ${r.status}`);
 }
 
-/* ---- rescan: re-reads photos + CSVs without quitting the app ---- */
-async function rescan(){
-  const btn = document.getElementById('rescan');
-  btn.disabled = true; btn.textContent = 'Rescanning…';
-  try {
-    const r = await fetch('/api/rescan', {method:'POST'});
-    if(!r.ok){
-      const body = await r.json().catch(() => ({}));
-      alert(body.detail || `Rescan failed (${r.status})`);
-    } else {
-      await load();
-    }
-  } catch(e){
-    alert('Rescan failed: ' + e);
-  } finally {
-    btn.disabled = false; btn.textContent = 'Rescan';
+async function load(){
+  const q = await (await fetch('/api/queue')).json();
+  cards.clear(); selected.clear(); updateSelBar();
+  logRatings = q.log_ratings;
+  $('ver').textContent = 'Beli staging v' + (q.version || '?');
+  $('rescan').hidden = !q.can_rescan;
+  setToRank(q.been.length);
+
+  const list = (items, prefix) => items.map((it, i) => {
+    cards.set(`${prefix}${i}`, it);
+    return `<div class="card" data-card="${prefix}${i}">${cardHtml(it)}</div>`;
+  }).join('');
+  const root = $('root');
+  root.className = '';
+  root.innerHTML =
+    (q.been.length ? `<div class="grid" style="margin-top:14px">${list(q.been, 'b')}</div>`
+                   : '<div class="empty">Nothing new to rank.</div>')
+    + fold(`Want to try (${q.want_to_try.length})`, q.want_to_try.length, () => list(q.want_to_try, 'w'))
+    + fold(`Couldn't match (${q.review.length})`, q.review.length, () => q.review.map(reviewCard).join(''))
+    + leftOut(q.left_out);
+  initGalleries();
+}
+function fold(title, n, body){
+  return n ? `<details><summary>${title}</summary><div class="grid">${body()}</div></details>` : '';
+}
+function leftOut(counts){
+  const parts = Object.entries(counts || {}).map(([why, n]) => `${n} ${LEFT_OUT[why]}`);
+  return parts.length ? `<div class="empty">Photo visits left out: ${parts.join(', ')}.</div>` : '';
+}
+function setToRank(n){
+  toRank = Math.max(0, n);
+  $('title').textContent = toRank ? `${plural(toRank, 'place')} to rank` : 'Beli staging';
+}
+
+/* ---- cards ---- */
+function gallery(it){
+  const refs = it.photo_refs.length ? it.photo_refs : (it.photo_ref ? [it.photo_ref] : []);
+  if(!refs.length) return '';
+  const slides = refs.map((r, i) =>
+    `<div class="slide"><img ${i ? 'loading="lazy"' : ''} alt="" src="/api/photo/${encodeURIComponent(r)}" onerror="slideErr(this)"></div>`).join('');
+  const dots = refs.length > 1
+    ? `<div class="dots">${refs.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : '';
+  const check = it.bucket === 'been' && it.status === 'confident'
+    ? '<label class="check"><input type="checkbox" aria-label="Select"></label>' : '';
+  return `<div class="thumb"><div class="gallery">${slides}</div>${check}${dots}</div>`;
+}
+function day(iso){
+  return new Date(iso + 'T12:00').toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'});
+}
+function details(it){
+  const bits = [];
+  if(it.visit_date) bits.push(day(it.visit_date));
+  if(it.visit_refs.length > 1) bits.push(plural(it.visit_refs.length, 'visit'));
+  if(it.address) bits.push(it.address);
+  return bits.length ? `<div class="muted">${esc(bits.join(' · '))}</div>` : '';
+}
+function choice(it, c, i){
+  return `<a class="btn" href="${BELI}" data-do="done" data-choice="${i}">${esc(c.name)}
+    <small>${esc(c.why || c.address)}</small></a>`;
+}
+function ratings(it){
+  if(!logRatings || it.bucket !== 'been') return '';
+  return '<div class="ratings">' + [['😍','loved'],['😐','fine'],['😞','disliked']]
+    .map(([emoji, val]) => `<button data-rating="${val}" aria-label="${val}">${emoji}</button>`).join('') + '</div>';
+}
+function cardHtml(it){
+  const been = it.bucket === 'been';
+  const choices = it.candidates.map((c, i) => choice(it, c, i)).join('');
+  if(it.status === 'ambiguous'){
+    return `${gallery(it)}<div class="body">
+      <div class="name">${been ? 'Which one was it?' : esc(it.raw_name)}</div>${details(it)}${ratings(it)}
+      <div class="choices">${choices}<button class="btn quiet" data-do="skip">None of these</button></div></div>`;
   }
+  return `${gallery(it)}<div class="body">
+    <div class="name">${esc(it.name)}</div>
+    ${it.why ? `<div class="why">${esc(it.why)}</div>` : ''}${details(it)}${ratings(it)}
+    <div class="actions"><a class="btn primary" href="${BELI}" data-do="done">${been ? 'Rank in Beli' : 'Save in Beli'}</a></div>
+    <div class="actions">
+      ${choices ? '<button class="btn quiet" data-do="other">Wrong place?</button>' : ''}
+      <button class="btn quiet" data-do="skip">Skip</button>
+    </div>
+    <div class="choices" hidden>${choices}</div></div>`;
+}
+function reviewCard(it){
+  return `<div class="card">${gallery(it)}<div class="body">
+    <div class="name">${esc(it.raw_name || 'No restaurant found here')}</div>${details(it)}</div></div>`;
+}
+
+/* ---- acting on a card ---- */
+function settle(el, text, ids){  // swap the card for a one-line receipt with Undo
+  const it = cards.get(el.dataset.card);
+  if(it.bucket === 'been') setToRank(toRank - 1);
+  selected.delete(el.dataset.card); updateSelBar(); el.classList.remove('sel');
+  el.innerHTML = `<div class="strip"><span>${esc(text)}</span><button class="btn" data-do="undo">Undo</button></div>`;
+  el.undoIds = ids;
+}
+function restore(el){
+  const it = cards.get(el.dataset.card);
+  if(it.bucket === 'been') setToRank(toRank + 1);
+  el.innerHTML = cardHtml(it);
+  initGalleries(el);
+}
+async function submit(el, path, body, text, ids){
+  settle(el, text, ids);
+  try { await post(path, body); }
+  catch(e){ restore(el); alert(`Couldn't save that: ${e.message}. Is Beli staging still running?`); }
+}
+function done(el, target){
+  const it = cards.get(el.dataset.card);
+  const i = target.dataset.choice;
+  const place = i === undefined ? it : it.candidates[i];
+  const rating = el.querySelector('[data-rating].sel')?.dataset.rating || null;
+  copyName(place.name);  // before the link opens Beli
+  const ids = {place_id: place.place_id, visit_refs: it.visit_refs};
+  submit(el, '/api/added', {...ids, name: place.name, bucket: it.bucket, rating},
+    `${place.name} copied. Paste it into Beli's search.`, ids);
+}
+function skip(el){
+  const it = cards.get(el.dataset.card);
+  // No place on offer was right: dismiss these visits, not every candidate.
+  const ids = it.place_id ? {place_id: it.place_id}
+    : it.visit_refs.length ? {visit_refs: it.visit_refs} : {place_id: it.candidates[0].place_id};
+  return submit(el, '/api/skip', {...ids, name: it.name || '', bucket: it.bucket},
+    `Skipped ${it.name || 'this visit'}.`, ids);
+}
+async function undo(el){
+  try { await post('/api/undo', el.undoIds); restore(el); }
+  catch(e){ alert(`Couldn't undo: ${e.message}`); }
+}
+async function rescan(btn){
+  btn.disabled = true; btn.textContent = 'Rescanning…';
+  try { await post('/api/rescan'); await load(); }
+  catch(e){ alert('Rescan failed: ' + e.message); }
+  finally { btn.disabled = false; btn.textContent = 'Rescan'; }
+}
+
+document.addEventListener('click', e => {
+  const rating = e.target.closest('[data-rating]');
+  if(rating){
+    rating.parentElement.querySelectorAll('[data-rating]').forEach(b => b.classList.toggle('sel', b === rating));
+    return;
+  }
+  const t = e.target.closest('[data-do]');
+  if(!t) return;
+  const el = t.closest('.card');
+  const act = t.dataset.do;
+  if(act === 'done') done(el, t);
+  else if(act === 'skip') skip(el);
+  else if(act === 'undo') undo(el);
+  else if(act === 'other') { const c = el.querySelector('.choices'); c.hidden = !c.hidden; }
+  else if(act === 'rescan') rescan(t);
+  else if(act === 'clear') clearSel();
+  else if(act === 'skip-selected') skipSelected();
+});
+
+/* ---- multi-select ---- */
+document.addEventListener('change', e => {
+  const el = e.target.closest('.check') && e.target.closest('.card');
+  if(!el) return;
+  e.target.checked ? selected.add(el.dataset.card) : selected.delete(el.dataset.card);
+  el.classList.toggle('sel', e.target.checked);
+  updateSelBar();
+});
+function updateSelBar(){
+  $('selcount').textContent = selected.size;
+  $('selbar').classList.toggle('show', selected.size > 0);
+}
+function clearSel(){
+  document.querySelectorAll('.card.sel').forEach(el => {
+    el.classList.remove('sel'); el.querySelector('.check input').checked = false;
+  });
+  selected.clear(); updateSelBar();
+}
+async function skipSelected(){
+  for(const key of [...selected]) await skip(document.querySelector(`[data-card="${key}"]`));
 }
 
 /* ---- swipeable photo galleries ---- */
-function initGalleries(){
-  document.querySelectorAll('.thumb').forEach(thumb => {
+function initGalleries(root = document){
+  root.querySelectorAll('.thumb').forEach(thumb => {
     const g = thumb.querySelector('.gallery');
     const dots = thumb.querySelector('.dots');
     if(!g || !dots) return;
@@ -158,165 +317,26 @@ function initGalleries(){
 function slideErr(img){
   const thumb = img.closest('.thumb');
   img.closest('.slide')?.remove();
-  const g = thumb.querySelector('.gallery');
-  if(g && !g.children.length){ thumb.classList.add('noimg'); thumb.querySelector('.dots')?.remove(); }
-  else if(g && g.children.length <= 1){ thumb.querySelector('.dots')?.remove(); }
-}
-
-function section(title, items, isBeen){
-  let html = `<h2>${title} (${items.length})</h2>`;
-  if(!items.length){ return html + `<div class="empty">Nothing here right now 🎉</div>`; }
-  html += '<div class="grid">';
-  for(const it of items) html += card(it, isBeen);
-  return html + '</div>';
-}
-
-/* ---- unmatched pile: places we couldn't map to a restaurant (read-only) ---- */
-function reviewSection(items){
-  if(!items || !items.length) return '';
-  let html = `<h2>Couldn't match (${items.length})</h2>`;
-  html += `<div class="empty" style="text-align:left">These couldn't be matched to a restaurant automatically — add them in Beli by hand.</div>`;
-  html += '<div class="grid">';
-  for(const it of items){
-    const refs = (it.photo_refs && it.photo_refs.length) ? it.photo_refs : (it.photo_ref ? [it.photo_ref] : []);
-    html += `<div class="card">`;
-    if(refs.length){
-      const slides = refs.map((r, i) =>
-        `<div class="slide"><img ${i ? 'loading="lazy"' : ''} src="/api/photo/${encodeURIComponent(r)}" onerror="slideErr(this)"></div>`
-      ).join('');
-      html += `<div class="thumb"><div class="gallery">${slides}</div>${it.photo_count ? `<span class="pcount">${it.photo_count} photo${it.photo_count>1?'s':''}</span>` : ''}</div>`;
-    }
-    html += '<div class="body">';
-    html += `<div class="name">${esc(it.raw_name) || 'Unknown place'}</div>`;
-    if(it.visit_date) html += `<div class="muted">${it.visit_date}</div>`;
-    html += `<div class="muted" style="margin-top:6px">No match found.</div>`;
-    html += '</div></div>';
-  }
-  return html + '</div>';
-}
-
-function card(it, isBeen){
-  const id = it.place_id || '';
-  const ambiguous = it.status === 'ambiguous';
-  let h = `<div class="card" data-id="${esc(id)}">`;
-
-  if(isBeen){
-    const refs = (it.photo_refs && it.photo_refs.length) ? it.photo_refs : (it.photo_ref ? [it.photo_ref] : []);
-    const cls = refs.length ? 'thumb' : 'thumb noimg';
-    const slides = refs.map((r, i) =>
-      `<div class="slide"><img ${i ? 'loading="lazy"' : ''} src="/api/photo/${encodeURIComponent(r)}" onerror="slideErr(this)"></div>`
-    ).join('');
-    const dots = refs.length > 1
-      ? `<div class="dots">${refs.map((_, i) => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('')}</div>` : '';
-    const checkbox = (!ambiguous && id)
-      ? `<label class="check"><input type="checkbox" onchange="toggleSel('${arg(id)}', this)"></label>` : '';
-    h += `<div class="${cls}">
-            <div class="gallery">${slides}</div>
-            ${it.photo_count ? `<span class="pcount">${it.photo_count} photo${it.photo_count>1?'s':''}</span>` : ''}
-            ${checkbox}
-            ${dots}
-          </div>`;
-  }
-
-  h += '<div class="body">';
-  // Unmatched maps saves have no resolved name: show what she saved, or the
-  // candidate buttons below are a confirmation with nothing to confirm against.
-  h += `<div class="name">${esc(it.name) || esc(it.raw_name) || '(pick one below)'}</div>`;
-  if(it.address) h += `<div class="muted">${esc(it.address)}</div>`;
-  if(isBeen && it.visit_date) h += `<div class="muted">${it.visit_date}</div>`;
-
-  if(ambiguous){
-    h += `<div class="muted" style="margin-top:8px">Which place was this?</div><div class="actions">`;
-    for(const c of it.candidates){
-      h += `<button onclick="added('${arg(c.place_id)}','${arg(c.name)}','${it.bucket}', null)">${esc(c.name)}</button>`;
-    }
-    h += `</div>`;
-  } else {
-    if(isBeen){
-      h += '<div class="ratings">';
-      for(const [emoji,val] of [['😍','loved'],['😐','fine'],['😞','disliked']])
-        h += `<button data-rating="${val}">${emoji}</button>`;
-      h += '</div>';
-    }
-    h += `<div class="actions">
-            <a class="openbeli" href="https://beli.app.link/" onclick="copyName('${arg(it.name)}')">Copy name &amp; open Beli</a>
-            <button class="primary" onclick="added('${arg(id)}','${arg(it.name)}','${it.bucket}', ratingFor(this))">Added ✓</button>
-            <button class="ghost" onclick="skip('${arg(id)}')">Skip</button>
-          </div>`;
-  }
-  return h + '</div></div>';
-}
-
-/* ---- rating selection ---- */
-document.addEventListener('click', e => {
-  const t = e.target.closest('[data-rating]');
-  if(!t) return;
-  const card = t.closest('.card');
-  card.querySelectorAll('[data-rating]').forEach(b => b.classList.remove('sel'));
-  t.classList.add('sel');
-});
-function ratingFor(btn){ const r = btn.closest('.card').querySelector('[data-rating].sel'); return r ? r.dataset.rating : null; }
-
-/* ---- multi-select ---- */
-function toggleSel(id, cb){
-  if(cb.checked) selected.add(id); else selected.delete(id);
-  cb.closest('.card').classList.toggle('sel', cb.checked);
-  updateSelBar();
-}
-function updateSelBar(){
-  document.getElementById('selcount').textContent = selected.size;
-  document.getElementById('selbar').classList.toggle('show', selected.size > 0);
-}
-function clearSel(){
-  selected.clear();
-  document.querySelectorAll('.check input:checked').forEach(c => { c.checked = false; c.closest('.card').classList.remove('sel'); });
-  updateSelBar();
-}
-async function skipSelected(){
-  const ids = [...selected];
-  if(!ids.length) return;
-  if(!confirm(`Skip ${ids.length} place${ids.length>1?'s':''}? They won't show up again.`)) return;
-  for(const id of ids){
-    await fetch('/api/skip', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({place_id:id})});
-  }
-  load();
+  const left = thumb.querySelector('.gallery').children.length;
+  if(!left) thumb.classList.add('noimg');
+  if(left <= 1) thumb.querySelector('.dots')?.remove();
 }
 
 /* ---- clipboard (works over http via execCommand) ---- */
-function copyName(name, btn){
-  let ok = false;
+function copyName(name){
   if(navigator.clipboard && window.isSecureContext){
-    navigator.clipboard.writeText(name).catch(()=>{}); ok = true;
-  } else {
-    try {
-      const el = document.createElement('textarea');
-      el.value = name; el.contentEditable = true; el.readOnly = false;
-      el.style.position='fixed'; el.style.left='-9999px';
-      document.body.appendChild(el);
-      const range = document.createRange(); range.selectNodeContents(el);
-      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
-      el.setSelectionRange(0, name.length);
-      ok = document.execCommand('copy');
-      document.body.removeChild(el);
-    } catch(e){ ok = false; }
+    navigator.clipboard.writeText(name).catch(() => {});
+    return;
   }
-  if(btn){
-    const o = btn.dataset.label || btn.textContent; btn.dataset.label = o;
-    btn.textContent = ok ? 'Copied ✓ — paste in Beli' : 'Long-press name to copy';
-    setTimeout(()=>{ btn.textContent = o; }, 1800);
-  }
-  return ok;
-}
-
-async function added(place_id, name, bucket, rating){
-  await fetch('/api/added', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({place_id, name, bucket, rating})});
-  load();
-}
-async function skip(place_id){
-  await fetch('/api/skip', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({place_id})});
-  load();
+  const el = document.createElement('textarea');
+  el.value = name; el.contentEditable = true; el.readOnly = false;
+  el.style.position = 'fixed'; el.style.left = '-9999px';
+  document.body.appendChild(el);
+  const range = document.createRange(); range.selectNodeContents(el);
+  const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  el.setSelectionRange(0, name.length);
+  document.execCommand('copy');
+  el.remove();
 }
 
 load();

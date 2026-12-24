@@ -6,10 +6,11 @@ import time
 import httpx
 
 _BASE = "https://places.googleapis.com/v1"
-_TEXT_FIELDS = "places.id,places.displayName,places.formattedAddress,places.types"
-_NEARBY_FIELDS = (
-    "places.id,places.displayName,places.formattedAddress,places.types,places.location"
-)
+_FIELDS = "places.id,places.displayName,places.formattedAddress,places.types,places.location"
+# Beli ranks all of these, and "restaurant" alone excludes the rest.
+_NEARBY_TYPES = [
+    "restaurant", "cafe", "coffee_shop", "bar", "bakery", "ice_cream_shop", "meal_takeaway",
+]
 _MAX_RETRIES = 5
 _MAX_BACKOFF_S = 30.0
 
@@ -56,7 +57,9 @@ class PlacesClient:
         }
 
     def _post(self, path: str, field_mask: str, body: dict) -> list[dict]:
-        key = f"{path}:{json.dumps(body, sort_keys=True)}"
+        # The field mask is part of the request: responses cached before
+        # locations were asked for must not be served as if they had them.
+        key = f"{path}:{field_mask}:{json.dumps(body, sort_keys=True)}"
         if self._cache is not None:
             cached = self._cache.get(key)
             if cached is not None:  # note: [] is a real hit, not a miss
@@ -78,15 +81,16 @@ class PlacesClient:
         raise RuntimeError("unreachable")  # pragma: no cover
 
     def text_search(self, query: str) -> list[dict]:
-        return self._post("places:searchText", _TEXT_FIELDS, {"textQuery": query})
+        return self._post("places:searchText", _FIELDS, {"textQuery": query})
 
     def nearby_food(self, lat: float, lon: float, radius_m: int = 60) -> list[dict]:
         return self._post(
             "places:searchNearby",
-            _NEARBY_FIELDS,
+            _FIELDS,
             {
-                "includedTypes": ["restaurant"],
+                "includedTypes": _NEARBY_TYPES,
                 "maxResultCount": 20,
+                "rankPreference": "DISTANCE",  # default is popularity
                 "locationRestriction": {
                     "circle": {
                         "center": {"latitude": lat, "longitude": lon},
