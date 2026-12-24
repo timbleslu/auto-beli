@@ -1,8 +1,9 @@
 # Setup
 
 Everything needed to go from zero to a list of places to rank. Running from
-source, you need steps 2, 5 and 6. Step 1 is only for the `.app`, and steps 3
-and 4 only if you want Google's coverage instead of OpenStreetMap's.
+source, you need steps 2, 5 and 7. Step 1 is only for the `.app`, steps 3 and 4
+only if you want Google's coverage instead of OpenStreetMap's, and step 6 only if
+you also save places in Google Maps.
 
 ---
 
@@ -97,7 +98,27 @@ The ledger stays the source of truth; this is the readable copy that outlives it
 Writes are best-effort: if the vault is missing or mid-sync, the add still
 counts and only the log line is skipped.
 
-## 5. Export your Google Maps saved places
+## 5. Sign in to Beli
+
+```sh
+beli-tool login
+```
+
+It asks for the email or phone number and password you use in Beli, then prints
+what Beli shared: how many saved and ranked places, how many saves have a date,
+and whether anything is missing. It's counts only, so it's safe to paste into a
+bug report.
+
+Only sign-in and reads are ever sent. The password isn't stored. The session
+lasts about a week between uses; after that, `beli-tool run` asks again.
+`beli-tool logout` removes the session and the saved copy of your lists.
+
+If you use Beli through Sign in with Apple or Google and have no password, this
+won't work.
+
+## 6. Optional: Google Maps saved places
+
+Only if you also save restaurants in Google Maps.
 
 1. Go to <https://takeout.google.com/>.
 2. **Deselect all**, then select **Saved** (your lists, like Want to go) and
@@ -112,9 +133,7 @@ wasn't in the last was saved in between. So the first export can't tell when lis
 places were saved, and later ones can. Exporting regularly helps; Takeout can do
 it on a schedule (every 2 months for a year).
 
-Photos-only runs work if you skip this: the inbox can stay empty.
-
-## 6. Run it
+## 7. Run it
 
 From a terminal: `beli-tool run`. Or open **Beli Staging.app**. It scans, then
 shows a URL like `http://192.168.1.42:8000/?t=AbC123`. Open that on your phone
@@ -125,12 +144,11 @@ network from browsing your photos and location history. It changes every run.
 
 On each card:
 
-- **Rank in Beli** copies the name, opens Beli and checks the card off. Paste
-  into Beli's search and rank it there.
+- **Rank in Beli** copies the name, opens Beli and checks the card off. If Beli
+  doesn't open on the place itself, paste the name into its search.
 - **Wrong place?** lists what else was nearby.
-- **Skip** hides the place for good. Use it for places you've already ranked: the
-  tool can't see your Beli account, so the first run will include some. The
-  circles on the photos select several to skip at once.
+- **Skip** hides the place for good. The circles on the photos select several to
+  skip at once.
 
 ---
 
@@ -143,7 +161,9 @@ On each card:
 | "Google rejected the Places request" | Key wrong, billing off, or Places API (New) not enabled (step 3). |
 | "rate-limiting or you're out of quota" | Over the free tier or hitting limits: check the quota page. |
 | "Add your Google Places API key to…" | `provider = "google"` with no key. Add one (step 4) or set `provider = "auto"`. |
-| 0 saved places found | No Takeout `.zip` in `inbox/`, or it was exported without **Saved** (step 5). |
+| "Not connected to Beli" or "sign-in has expired" | Run `beli-tool login` (step 5), then tap Rescan. |
+| "Couldn't read your Beli lists" | Beli was unreachable or changed its private API. The last lists it read are used until it works again. |
+| "Beli counts N saved places, so some didn't come through" | The list is incomplete, so some saves won't be matched. Please open an issue. |
 | Phone can't load the URL | Different Wi-Fi, or the `?t=` token is missing/stale. |
 | A visit matched the wrong restaurant | Tap **Wrong place?** GPS drifts indoors; the nearest food hit isn't always right. |
 | A meal is missing | See "left out" at the bottom of the page. No food was recognized in the photos, or it's somewhere you photograph constantly. Saving the place brings it back. |
@@ -164,6 +184,8 @@ It never contains your API key. It rotates at ~500KB, keeping 2 old copies.
 
 - `config.toml`: your key and settings
 - `inbox/`: Takeout exports
+- `beli-session.json`: your Beli session token. Treat it like a password.
+- `beli-places.json`: the last copy of your Beli lists
 - `ledger.sqlite`: what you've handled + the Places cache
 - `ledger.sqlite.bak`: the previous run's copy, made at every startup
 - `beli-tool.log`: what happened, every run

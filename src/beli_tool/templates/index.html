@@ -70,6 +70,7 @@
   #selbar button { font-size:15px; font-weight:600; padding:10px 14px; border-radius:10px; border:none; cursor:pointer; }
   #selbar .danger { background:#ff5a4d; color:#fff; }
   #selbar .clear { background:#333; color:#fff; }
+  .notice { font-size:15px; margin:14px 2px 0; }
   .empty { text-align:center; color:var(--muted); padding:24px; font-size:14px; }
   .loading { text-align:center; color:var(--muted); padding:40px; }
 
@@ -102,11 +103,12 @@
 </div>
 
 <script>
-const BELI = 'https://beli.app.link/';  // opens the app; there's no link to one place
+const BELI = 'https://beli.app.link/';  // opens the app, for places without their own link
 const LEFT_OUT = {
-  no_food: 'had no food in the photos',
-  home: 'were at a spot you photograph all the time',
-  older: 'were over the per-run limit',
+  no_food: 'with no food in the photos',
+  home: 'at a spot you photograph all the time',
+  older: 'over the per-run limit',
+  ranked: "at places you've already ranked",
 };
 const cards = new Map();  // card key -> queue item
 const selected = new Set();
@@ -140,7 +142,8 @@ async function load(){
   const root = $('root');
   root.className = '';
   root.innerHTML =
-    (q.been.length ? `<div class="grid" style="margin-top:14px">${list(q.been, 'b')}</div>`
+    (q.notice ? `<div class="notice">${esc(q.notice)}</div>` : '')
+    + (q.been.length ? `<div class="grid" style="margin-top:14px">${list(q.been, 'b')}</div>`
                    : '<div class="empty">Nothing new to rank.</div>')
     + fold(`Want to try (${q.want_to_try.length})`, q.want_to_try.length, () => list(q.want_to_try, 'w'))
     + fold(`Couldn't match (${q.review.length})`, q.review.length, () => q.review.map(reviewCard).join(''))
@@ -182,7 +185,8 @@ function details(it){
   return bits.length ? `<div class="muted">${esc(bits.join(' · '))}</div>` : '';
 }
 function choice(it, c, i){
-  return `<a class="btn" href="${BELI}" data-do="done" data-choice="${i}">${esc(c.name)}
+  if(c.ranked) return `<button class="btn" data-do="was-ranked">${esc(c.name)}<small>${esc(c.why)}</small></button>`;
+  return `<a class="btn" href="${esc(c.link || BELI)}" data-do="done" data-choice="${i}">${esc(c.name)}
     <small>${esc(c.why || c.address)}</small></a>`;
 }
 function ratings(it){
@@ -201,7 +205,7 @@ function cardHtml(it){
   return `${gallery(it)}<div class="body">
     <div class="name">${esc(it.name)}</div>
     ${it.why ? `<div class="why">${esc(it.why)}</div>` : ''}${details(it)}${ratings(it)}
-    <div class="actions"><a class="btn primary" href="${BELI}" data-do="done">${been ? 'Rank in Beli' : 'Save in Beli'}</a></div>
+    <div class="actions"><a class="btn primary" href="${esc(it.link || BELI)}" data-do="done">${been ? 'Rank in Beli' : 'Save in Beli'}</a></div>
     <div class="actions">
       ${choices ? '<button class="btn quiet" data-do="other">Wrong place?</button>' : ''}
       <button class="btn quiet" data-do="skip">Skip</button>
@@ -240,7 +244,8 @@ function done(el, target){
   copyName(place.name);  // before the link opens Beli
   const ids = {place_id: place.place_id, visit_refs: it.visit_refs};
   submit(el, '/api/added', {...ids, name: place.name, bucket: it.bucket, rating},
-    `${place.name} copied. Paste it into Beli's search.`, ids);
+    place.link ? `Opened ${place.name} in Beli. Its name is copied too.`
+               : `${place.name} copied. Paste it into Beli's search.`, ids);
 }
 function skip(el){
   const it = cards.get(el.dataset.card);
@@ -250,13 +255,18 @@ function skip(el){
   return submit(el, '/api/skip', {...ids, name: it.name || '', bucket: it.bucket},
     `Skipped ${it.name || 'this visit'}.`, ids);
 }
+function wasRanked(el){  // nothing to rank: settle these visits only
+  const it = cards.get(el.dataset.card);
+  const ids = {visit_refs: it.visit_refs};
+  return submit(el, '/api/skip', {...ids, bucket: it.bucket}, 'Already ranked, nothing to do.', ids);
+}
 async function undo(el){
   try { await post('/api/undo', el.undoIds); restore(el); }
   catch(e){ alert(`Couldn't undo: ${e.message}`); }
 }
 async function rescan(btn){
   btn.disabled = true; btn.textContent = 'Rescanning…';
-  try { await post('/api/rescan'); await load(); }
+  try { await post('/api/rescan'); await load(); scrollTo(0, 0); }
   catch(e){ alert('Rescan failed: ' + e.message); }
   finally { btn.disabled = false; btn.textContent = 'Rescan'; }
 }
@@ -273,6 +283,7 @@ document.addEventListener('click', e => {
   const act = t.dataset.do;
   if(act === 'done') done(el, t);
   else if(act === 'skip') skip(el);
+  else if(act === 'was-ranked') wasRanked(el);
   else if(act === 'undo') undo(el);
   else if(act === 'other') { const c = el.querySelector('.choices'); c.hidden = !c.hidden; }
   else if(act === 'rescan') rescan(t);

@@ -21,6 +21,7 @@ _HALF_LIFE_DAYS = 14
 _MAX_WINDOW_DAYS = 60  # a save dated no better than this says nothing about timing
 _CLEAR_LEAD = 0.15  # about 22 m, when nothing else separates two places
 _MAX_CHOICES = 6
+_SAME_SPOT_M = 75.0  # how far apart two maps can put one place
 
 
 def _candidate(r: dict) -> PlaceCandidate:
@@ -57,6 +58,14 @@ def _name_matches(query: str, found: str, threshold: float = _NAME_THRESHOLD) ->
     return SequenceMatcher(None, q, f).ratio() >= threshold
 
 
+def _same_name(a: str, b: str) -> bool:
+    """Stricter than _name_matches, for telling neighbours apart: "Joe's Pizza"
+    is "Joe's Pizza Broadway" but not "John's Pizza"."""
+    a, b = _norm(a), _norm(b)
+    x, y = set(a.split()), set(b.split())
+    return bool(x and y) and (x <= y or y <= x or SequenceMatcher(None, a, b).ratio() >= 0.9)
+
+
 # ---- saved places -----------------------------------------------------------
 
 
@@ -73,6 +82,29 @@ class Save:
             return self.place.lat, self.place.lon
         return None
 
+    @property
+    def ranked(self) -> bool:
+        return bool(self.place and self.place.ranked)
+
+    def is_same(self, c: PlaceCandidate) -> bool:
+        """Is this map result the saved place? Maps disagree on ids, so go by name,
+        and by spot as well where Beli gives one."""
+        if self.raw.source != "beli":
+            return _name_matches(self.raw.name or "", c.name)
+        return (
+            self.position is not None
+            and haversine_m(*self.position, c.lat, c.lon) <= _SAME_SPOT_M
+            and _same_name(self.raw.name or "", c.name)
+        )
+
+    def bonus(self, visit: date | None) -> float:
+        if self.ranked:
+            # Having ranked it says nothing about this visit, unless Beli has a
+            # visit logged then. Counting it would hide new places next door.
+            logged = visit and any(abs((visit - d).days) <= 1 for d in self.raw.visits)
+            return _TIMING_BONUS if logged else 0.0
+        return _SAVED_BONUS + _TIMING_BONUS * self.closeness(visit)
+
     def days_from(self, visit: date | None) -> int | None:
         """Days between saving and visiting, 0 if the visit is inside the save's
         window. Negative = saved before going. None if the save isn't dated."""
@@ -88,6 +120,8 @@ class Save:
         return 0.0 if days is None else 0.5 ** (abs(days) / _HALF_LIFE_DAYS)
 
     def why(self, visit: date | None) -> str:
+        if self.ranked:
+            return "Already ranked in Beli"
         name = self.raw.source_list
         text = "Starred in Google Maps" if name == "Starred" else f"On your {name} list"
         days = self.days_from(visit)
@@ -104,12 +138,16 @@ class SavedPlaces:
     """Answers "is this one of mine?" for a place, and "any of mine near here?"."""
 
     def __init__(self, saves: list[Save] = ()):
-        self._saves = list(saves)
+        # Ranked last, so that it wins where one place is on several lists.
+        self._saves = sorted(saves, key=lambda s: s.ranked)
         self._by_id = {s.place.place_id: s for s in self._saves if s.place}
         # A bare list entry is only a name, and its lookup may have landed on a
         # namesake in another city. So an exact name next to a photo counts,
-        # except when Google itself gave the position.
-        self._by_name = {_norm(s.raw.name or ""): s for s in self._saves if s.raw.lat is None}
+        # except when the position is known, or when it's from Beli (exact ids).
+        self._by_name = {
+            _norm(s.raw.name or ""): s
+            for s in self._saves if s.raw.lat is None and s.raw.source != "beli"
+        }
 
     def near(self, lat: float, lon: float) -> list[tuple[float, Save]]:
         out = []
@@ -124,7 +162,7 @@ class SavedPlaces:
         if c.place_id in self._by_id:
             return self._by_id[c.place_id]
         for _, s in nearby:
-            if _name_matches(s.raw.name or "", c.name):
+            if s.is_same(c):
                 return s
         return self._by_name.get(_norm(c.name))
 
@@ -166,11 +204,18 @@ def match_photo_cluster(
         # Photo GPS drifts past the lookup radius, so saves join on their own.
         # Compared by name too: name search and nearby search can give the same
         # place different ids.
-        if s.place and s.place.place_id not in cands and not any(
+        if not s.place:
+            continue
+        lat, lon = s.position
+        if s.raw.source == "beli":
+            # Beli's own name and link are what "Rank in Beli" needs, so its
+            # entry replaces the map's.
+            cands = {i: c for i, c in cands.items() if i != s.place.place_id and not s.is_same(c)}
+        elif s.place.place_id in cands or any(
             _name_matches(s.place.name, c.name) for c in cands.values()
         ):
-            lat, lon = s.position
-            cands[s.place.place_id] = s.place.model_copy(update={"lat": lat, "lon": lon})
+            continue
+        cands[s.place.place_id] = s.place.model_copy(update={"lat": lat, "lon": lon})
     if not cands:
         return MatchedPlace(bucket="been", status="no_match", raw=raw)
 
@@ -179,7 +224,7 @@ def match_photo_cluster(
         c.score = max(0.0, 1 - c.distance_m / REACH_M)
         s = saved.find(c, nearby)
         if s:
-            c.score += _SAVED_BONUS + _TIMING_BONUS * s.closeness(raw.visit_date)
+            c.score += s.bonus(raw.visit_date)
             c.why = s.why(raw.visit_date)
 
     ranked = sorted(cands.values(), key=lambda c: -c.score)

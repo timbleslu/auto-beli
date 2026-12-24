@@ -55,9 +55,11 @@ def _serialize(m: MatchedPlace) -> dict:
         "photo_ref": m.raw.photo_ref,
         "photo_refs": m.raw.photo_refs,
         "why": m.match.why if m.match else None,
+        "link": m.match.link if m.match else None,
         "visit_refs": m.visit_refs,
         "candidates": [
-            {"place_id": c.place_id, "name": c.name, "address": c.address, "why": c.why}
+            {"place_id": c.place_id, "name": c.name, "address": c.address, "why": c.why,
+             "link": c.link, "ranked": c.ranked}
             for c in m.candidates
         ],
     }
@@ -155,6 +157,7 @@ def create_app(
             "been": _visible(q.been, ledger.handled_ids("been")),
             "review": [_serialize(m) for m in q.review],
             "left_out": q.left_out,
+            "notice": q.notice,
         }
 
     @app.post("/api/rescan")

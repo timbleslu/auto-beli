@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import getpass
 import logging
 import secrets
 import socket
@@ -9,6 +10,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from beli_tool import __version__
+from beli_tool.beli_account import FAILURES, BeliAccount
 from beli_tool.config import LOG_PATH, Config, load_config
 from beli_tool.ledger import Ledger
 from beli_tool.logsetup import setup_logging
@@ -30,6 +32,7 @@ _LEFT_OUT = {
     "no_food": "no food in the photos, and not at a saved place",
     "home": "a spot you photograph all the time, like home or work",
     "older": "over the max_visits limit in config.toml",
+    "ranked": "already ranked in Beli",
 }
 
 
@@ -54,13 +57,20 @@ def local_ip() -> str:
         s.close()
 
 
-def scan(cfg: Config, photo_source, client, ledger: Ledger) -> Queue:
-    """Collect from both sources and match them. Repeatable: /api/rescan calls
+def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount) -> Queue:
+    """Collect from every source and match them. Repeatable: /api/rescan calls
     this again on the same ledger and cache, so a rescan is cheap and picks up
     newly-added photos or CSVs without a restart."""
-    print("Reading Google Maps saved lists…", flush=True)
+    print("Reading your Beli lists…", flush=True)
+    beli, notice = account.places()
+    ranked = sum(s.ranked for s in beli)
+    print(f"  {len(beli) - ranked} saved, {ranked} already ranked.", flush=True)
+    if notice:
+        print(f"  {notice}", flush=True)
+
     maps_places = collect_maps(cfg.saved_dir)
-    print(f"  {len(maps_places)} saved place(s) found.", flush=True)
+    if maps_places:
+        print(f"  {len(maps_places)} more saved in Google Maps.", flush=True)
 
     window = f" taken since {cfg.since}" if cfg.since else " (whole library — set `since` in config.toml to bound this)"
     print(f"Reading Apple Photos for GPS-tagged photos{window}…", flush=True)
@@ -70,7 +80,9 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger) -> Queue:
     provider_name = "OpenStreetMap" if cfg.provider == "osm" else "Google Places"
     print(f"Matching with {provider_name}…", flush=True)
     log.info(
-        "scan: %d saved place(s), %d photo visit(s)%s",
+        "scan: %d in Beli (%d ranked), %d in Google Maps, %d photo visit(s)%s",
+        len(beli),
+        ranked,
         len(maps_places),
         len(photo_raws),
         f" since {cfg.since}" if cfg.since else " (whole library)",
@@ -82,7 +94,9 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger) -> Queue:
         ledger,
         on_progress=lambda done, n: print(f"\r  {done}/{n}   ", end="", flush=True),
         max_visits=cfg.max_visits,
+        beli=beli,
     )
+    queue.notice = notice
     print(flush=True)
     for reason, n in queue.left_out.items():
         print(f"  Left out {n} visit(s): {_LEFT_OUT[reason]}.", flush=True)
@@ -107,7 +121,7 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger) -> Queue:
 
 
 def build_app_from_config(
-    cfg: Config, photo_source=None, client=None, token=None
+    cfg: Config, photo_source=None, client=None, token=None, account=None
 ) -> tuple[FastAPI, Ledger]:
     photo_source = photo_source or OsxPhotosSource(
         since=cfg.since,
@@ -120,9 +134,10 @@ def build_app_from_config(
         else:
             client = PlacesClient(cfg.api_key, cache=cache)
     ledger = Ledger(cfg.db_path)
+    account = account or BeliAccount(cfg.db_path.parent)
 
     def rebuild() -> Queue:
-        return scan(cfg, photo_source, client, ledger)
+        return scan(cfg, photo_source, client, ledger, account)
 
     queue = rebuild()
     photo_resolver = getattr(photo_source, "thumbnail_path", None)
@@ -140,10 +155,44 @@ def build_app_from_config(
     return app, ledger
 
 
+def sign_in(account: BeliAccount) -> bool:
+    print(
+        "\nSign in to Beli so this can see the places you've saved and ranked.\n"
+        "It only reads. Your password goes to Beli and isn't stored."
+    )
+    while True:
+        who = input("Beli email or phone number (Enter to skip): ").strip()
+        if not who:
+            return False
+        try:
+            account.sign_in(who, getpass.getpass("Beli password (nothing shows as you type): "))
+            return True
+        except FAILURES as e:
+            log.error("beli sign-in: %s", type(e).__name__)
+            print(f"That didn't work. {e}\n")
+
+
+def login(account: BeliAccount) -> None:
+    if not sign_in(account):
+        return
+    print("\nSigned in. Reading your lists, about 15 seconds…", flush=True)
+    try:
+        print(f"\n{account.report()}\n\nNext: beli-tool run")
+    except FAILURES as e:
+        log.error("beli report: %s: %s", type(e).__name__, e)
+        print(f"\nSigned in, but couldn't read your lists.\n{e}", file=sys.stderr)
+        raise SystemExit(1)
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] != "run":
-        print("usage: beli-tool run")
+    command = argv[0] if argv else ""
+    if command not in ("run", "login", "logout"):
+        print(
+            "usage: beli-tool run      find places to rank\n"
+            "       beli-tool login    sign in to Beli and check what it shares\n"
+            "       beli-tool logout   forget the sign-in and your saved lists"
+        )
         return
     logged_to = setup_logging(LOG_PATH)
     log.info("--- beli-tool %s starting (cli) ---", __version__)
@@ -153,6 +202,14 @@ def main(argv: list[str] | None = None) -> None:
         log.error("config: %s", e)
         raise
     log.info("config: %s", describe(cfg))
+    account = BeliAccount(cfg.db_path.parent)
+    if command == "login":
+        return login(account)
+    if command == "logout":
+        account.sign_out()
+        return print("Signed out of Beli on this Mac.")
+    if sys.stdin.isatty() and not account.connected:
+        sign_in(account)
     source = OsxPhotosSource(
         since=cfg.since,
         on_progress=lambda n: print(f"\r  scanned {n} photos…", end="", flush=True),
@@ -172,7 +229,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(1)
     token = secrets.token_urlsafe(8)
     try:
-        app, _ = build_app_from_config(cfg, photo_source=source, token=token)
+        app, _ = build_app_from_config(cfg, photo_source=source, token=token, account=account)
     except PlacesError as e:  # setup mistake: print the fix, not a traceback
         log.error("places: %s", e)
         print(f"\n{e}\n", file=sys.stderr)

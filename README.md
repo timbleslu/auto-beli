@@ -1,10 +1,10 @@
 # Beli staging tool
 
 Suggests restaurants for you to rank in Beli, so ranking is the only part left
-to do. It matches your geotagged photos against the places you've saved in
-Google Maps, and gives extra weight to places saved around the time the photos
-were taken. The result is a list on your phone: tap **Rank in Beli**, paste the
-name, rank.
+to do. It matches your geotagged photos against the places you've saved in Beli,
+gives extra weight to places saved around the time the photos were taken, and
+leaves out what you've already ranked. The result is a list on your phone: tap
+**Rank in Beli** and rank.
 
 How a photo becomes a suggestion:
 
@@ -14,16 +14,23 @@ How a photo becomes a suggestion:
    photograph constantly, like home.
 3. Each remaining visit is matched to a place by distance, whether you saved it,
    and how close the save was to the visit. If two places are about as likely,
-   the card asks which one it was.
+   the card asks which one it was. If it's one you've already ranked, there's no
+   card.
 
 Nearby places come from OpenStreetMap, free and with no key. Add a Google Places
 API key in `config.toml` for better coverage. Lookups are cached, and a local
 SQLite ledger remembers what you've handled, so each run shows only new places.
 Your photos go only to your phone, over your own Wi-Fi; the map lookups send
-coordinates and saved-place names.
+coordinates.
 
-Beli has no public API. This tool doesn't use the unofficial ones, which need
-your password and could break or get an account flagged.
+**About the Beli connection.** Beli has no public API or export. This reads your
+lists through the private API its app uses, via
+[`beli-client`](https://pypi.org/project/beli-client/), which is unofficial. It
+only reads: nothing is ranked, saved or changed for you. Your password goes to
+Beli and isn't stored; a session token is, in a file only your user can read.
+Beli could change the API or object to its use, so there's some risk of it
+breaking or of your account being flagged. Without signing in, the tool still
+works from photos alone.
 
 Set `since` in `config.toml` to bound how far back the Photos scan reaches;
 without it, every run walks your whole library. Set `obsidian_log` to mirror
@@ -46,8 +53,8 @@ shows the phone URL in a dialog.
 ## One-time setup
 
 **→ [SETUP.md](SETUP.md)** walks the whole thing: the Full Disk Access grant (no
-prompt, you add it by hand), the Takeout export, the optional Places API key,
-and a troubleshooting table.
+prompt, you add it by hand), signing in to Beli, the optional Places API key and
+Google Maps export, and a troubleshooting table.
 
 First run creates `~/Library/Application Support/beli-tool/` with a template
 `config.toml` and an `inbox/` folder.
@@ -64,14 +71,13 @@ Pushing a `v*` tag builds and publishes it via GitHub Actions (`.github/workflow
 
 ## Each run
 
-1. If you've saved new places, export Google Takeout → **Saved** and **Maps
-   (your places)**, and drop the `.zip` into
-   `~/Library/Application Support/beli-tool/inbox/`. No unzipping.
-2. `beli-tool run`
-3. Open the printed `http://<ip>:8000/?t=<token>` URL on your phone (same Wi-Fi).
+1. `beli-tool run`. It asks you to sign in to Beli if you haven't for about a
+   week.
+2. Open the printed `http://<ip>:8000/?t=<token>` URL on your phone (same Wi-Fi).
    The token in the URL keeps others on the network out; open the whole URL.
-4. Tap **Rank in Beli**: it copies the name, opens Beli and checks the card off.
-   Paste into Beli's search and rank. **Undo** if you didn't get to it.
+3. Tap **Rank in Beli**: it copies the name, opens Beli and checks the card off.
+   Beli gives some places a direct link; for the rest, paste the name into its
+   search. **Undo** if you didn't get to it.
 
-**Rescan** (top right) re-reads photos and exports in place: no need to quit and
-reopen. Cached lookups make it cheap.
+**Rescan** (top right) re-reads your photos and Beli lists in place: no need to
+quit and reopen. Cached lookups make it cheap.

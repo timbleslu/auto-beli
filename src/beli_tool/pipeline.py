@@ -20,6 +20,7 @@ class Queue:
     review: list[MatchedPlace] = field(default_factory=list)
     # Visits not suggested, by reason, so nothing disappears unannounced.
     left_out: dict[str, int] = field(default_factory=dict)
+    notice: str | None = None  # something the user has to know or fix
 
 
 def visit_id(photo_ref: str) -> str:
@@ -34,6 +35,7 @@ def build_queue(
     ledger: Ledger,
     on_progress=None,
     max_visits: int | None = None,
+    beli: list[Save] = (),
 ) -> Queue:
     q = Queue()
     ledger.date_saves(maps_places)
@@ -49,7 +51,7 @@ def build_queue(
             on_progress(done, total)
 
     # Every save counts as evidence, resolved or not, handled or not.
-    saved = SavedPlaces([Save(m.raw, m.match) for m in wanted + q.review])
+    saved = SavedPlaces([Save(m.raw, m.match) for m in wanted + q.review] + list(beli))
     handled = ledger.handled_ids("been")
     fresh = [r for r in photo_raws if not any(visit_id(ref) in handled for ref in r.photo_refs)]
     visits, q.left_out = select_visits(fresh, saved, max_visits)
@@ -58,8 +60,11 @@ def build_queue(
     been: list[MatchedPlace] = []
     for raw in visits:
         m = match_photo_cluster(raw, client, saved)
+        options = [m.match] if m.match else m.candidates
         if m.status == "no_match":
             q.review.append(m)
+        elif all(c.ranked for c in options):
+            q.left_out["ranked"] = q.left_out.get("ranked", 0) + 1
         elif not (m.match and m.match.place_id in handled):
             # An ambiguous card has no .match to dedupe on; webapp._visible
             # filters it by candidate instead.
@@ -69,8 +74,9 @@ def build_queue(
             on_progress(done, total)
     q.been = _one_card_per_place(been)
 
-    # Already suggested for ranking, or already dealt with: not "to try".
+    # Already suggested, dealt with, or in Beli: not "to try".
     skip = ledger.handled_ids() | {m.match.place_id for m in q.been if m.match}
+    skip |= {s.place.place_id for s in beli}
     for m in wanted:
         if m.match:
             if m.match.place_id in skip:
@@ -96,7 +102,8 @@ def select_visits(
     for r in raws:
         food = r.food or not labels_work or r.food is None
         by_save = any(
-            d <= 60 or s.closeness(r.visit_date) >= 0.5 for d, s in saved.near(r.lat, r.lon)
+            d <= 60 or s.closeness(r.visit_date) >= 0.5
+            for d, s in saved.near(r.lat, r.lon) if not s.ranked
         )
         if len(days[_block(r)]) >= _HOME_DAYS and not (by_save and food):
             left_out["home"] += 1
@@ -149,4 +156,4 @@ def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
 
 def _strength(m: MatchedPlace) -> float:
     places = [m.match] if m.match else m.candidates
-    return max((round(c.score, 1) for c in places if c.why), default=0.0)
+    return max((round(c.score, 1) for c in places if c.why and not c.ranked), default=0.0)

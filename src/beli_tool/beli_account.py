@@ -1,0 +1,166 @@
+"""Read-only connection to the user's own Beli account.
+
+Beli has no public API or export, so this goes through `beli-client`, which
+refuses to send anything except reads and sign-in. The password goes to Beli and
+is never stored; a session token is, and lasts about a week between uses.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from datetime import date, datetime, time
+from pathlib import Path
+
+import httpx
+from beli import AuthenticationError, Beli, BeliError
+from beli.models import Business
+from pydantic import TypeAdapter
+
+from beli_tool.matcher import Save
+from beli_tool.models import PlaceCandidate, RawPlace
+
+log = logging.getLogger(__name__)
+
+# Everything a changed or unreachable private API can throw at us.
+FAILURES = (BeliError, httpx.HTTPError, ValueError, LookupError)
+_LOGIN_HINT = "On your Mac, run: beli-tool login"
+_SAVES = TypeAdapter(list[Save])
+
+
+class BeliAccount:
+    def __init__(self, folder: Path, **client_options):
+        self._session = Path(folder) / "beli-session.json"
+        self._cache = Path(folder) / "beli-places.json"
+        self._options = client_options
+
+    @property
+    def connected(self) -> bool:
+        """Is there a session that hasn't expired? Doesn't touch the network."""
+        with self._client() as beli:
+            return bool(beli.tokens.refresh)
+
+    def _client(self) -> Beli:
+        return Beli.from_session(self._session, **self._options)
+
+    def sign_in(self, who: str, password: str) -> None:
+        login = {"email": who} if "@" in who else {"phone": _phone(who)}
+        with Beli(password=password, session_file=self._session, **login, **self._options) as beli:
+            beli.login()
+
+    def sign_out(self) -> None:
+        self._session.unlink(missing_ok=True)
+        self._cache.unlink(missing_ok=True)
+
+    def places(self) -> tuple[list[Save], str | None]:
+        """Saved and ranked places, and what to tell the user if they're stale or missing."""
+        if not self._session.exists():
+            return [], f"Not connected to Beli, so your saved places aren't used. {_LOGIN_HINT}"
+        try:
+            with self._client() as beli:
+                saves = _read(beli)
+        except FAILURES as e:
+            log.error("beli: %s: %s", type(e).__name__, e)
+            if isinstance(e, AuthenticationError):
+                problem, fix = "Your Beli sign-in has expired", f" {_LOGIN_HINT}"
+            else:
+                problem, fix = "Couldn't read your Beli lists", ""
+            saves, day = self._last_read()
+            using = f"this uses your lists from {day}" if day else "your saved places aren't used"
+            return saves, f"{problem}, so {using}.{fix}"
+        self._remember(saves)
+        return saves, None
+
+    def report(self) -> str:
+        """What Beli gave us, in counts only. The API is undocumented, so this is
+        how to tell whether save dates and full lists really come through."""
+        with self._client() as beli:
+            saves = _read(beli)
+            totals = {
+                "saved": _count(beli, "BOOKMARKED"),
+                "ranked": _count(beli, "RANK"),
+            }
+        self._remember(saves)
+        saved = [s for s in saves if not s.ranked]
+        got = {"saved": len(saved), "ranked": len(saves) - len(saved)}
+        lines = [f"{got['saved']} saved places and {got['ranked']} ranked places."]
+
+        days = sorted(s.raw.saved_from for s in saved if s.raw.saved_from)
+        if len(set(days)) > 1:
+            lines.append(
+                f"{len(days)} saves have a date: {days[0]} to {days[-1]}, "
+                f"on {len(set(days))} different days."
+            )
+        elif saved:
+            lines.append("No usable save dates, so timing can't be used for matching.")
+        lost = sum(s.position is None for s in saves)
+        if lost:
+            lines.append(f"{lost} have no location, so photos can't be matched to them.")
+        lines.append(f"{sum(bool(s.place.link) for s in saves)} have a direct link into Beli.")
+        for kind, total in totals.items():
+            if total and total > got[kind]:
+                lines.append(f"Beli counts {total} {kind} places, so some didn't come through.")
+        return "\n".join(lines)
+
+    def _remember(self, saves: list[Save]) -> None:
+        fd = os.open(self._cache, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(_SAVES.dump_json(saves))
+
+    def _last_read(self) -> tuple[list[Save], date | None]:
+        try:
+            day = date.fromtimestamp(self._cache.stat().st_mtime)
+            return _SAVES.validate_json(self._cache.read_bytes()), day
+        except (OSError, ValueError):
+            return [], None
+
+
+def _read(beli: Beli) -> list[Save]:
+    codes = [c.code for c in beli.categories()] or ["RES"]
+    places: dict[int, Save] = {}
+    for code in codes:
+        for r in beli.rankings.list(code):
+            save = places.setdefault(r.business.id, _save(r.business, ranked=True))
+            save.raw.visits += r.visit_dates
+    for code in codes:
+        for b in beli.bookmarks.list(code):
+            if b.business.id not in places:  # ranked since: nothing left to do
+                places[b.business.id] = _save(b.business, saved_on=_day(b.start_dt))
+    return list(places.values())
+
+
+def _save(b: Business, ranked: bool = False, saved_on: date | None = None) -> Save:
+    where = {} if b.lat is None or b.lng is None else {"lat": b.lat, "lon": b.lng}
+    area = ", ".join(x for x in (b.neighborhood, b.city) if x)
+    link = b.quick_link if (b.quick_link or "").startswith("https://") else None
+    return Save(
+        RawPlace(
+            source="beli", name=b.name, address=area, source_list="Want to Try",
+            saved_from=saved_on, saved_to=saved_on, **where,
+        ),
+        PlaceCandidate(
+            place_id=b.place_id or f"beli:{b.id}", name=b.name, address=area,
+            category="restaurant", link=link, ranked=ranked, **where,
+        ),
+    )
+
+
+def _day(dt: datetime | None) -> date | None:
+    if dt is None:
+        return None
+    # Midnight means Beli only had a date; shifting time zones would move it.
+    return dt.date() if dt.time() == time(0) else dt.astimezone().date()
+
+
+def _count(beli: Beli, field: str) -> int | None:
+    try:
+        return int(beli.get(f"/api/user-field-count/{{me}}/{field}/"))
+    except (*FAILURES, TypeError):
+        return None  # only a cross-check, never worth failing over
+
+
+def _phone(text: str) -> str:
+    digits = re.sub(r"\D", "", text)
+    if len(digits) == 10 and not text.strip().startswith("+"):
+        digits = "1" + digits  # a US number typed without its country code
+    return "+" + digits

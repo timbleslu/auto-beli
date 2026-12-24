@@ -1,5 +1,5 @@
 from datetime import date, timedelta
-from beli_tool.models import RawPlace
+from beli_tool.models import PlaceCandidate, RawPlace
 from beli_tool.ledger import Ledger
 from beli_tool.matcher import Save, SavedPlaces
 from beli_tool.pipeline import build_queue, select_visits, visit_id
@@ -114,3 +114,25 @@ def test_a_dismissed_visit_is_not_looked_up_again():
     q = build_queue([], [_visit("a", date(2026, 1, 1))], FakeClient(), led,
                     on_progress=lambda *a: calls.append(a))
     assert q.been == [] and calls == []
+
+
+# ---- places from Beli --------------------------------------------------------
+
+
+def _beli_save(name, ranked):
+    where = {"lat": 40.7, "lon": -73.9}
+    return Save(
+        RawPlace(source="beli", name=name, source_list="Want to Try", **where),
+        PlaceCandidate(place_id=f"g-{name}", name=name, address="", category="restaurant",
+                       ranked=ranked, **where),
+    )
+
+
+def test_place_already_ranked_in_beli_is_not_suggested():
+    visits = [_visit("a", date(2026, 4, 12), food=True)]
+    ranked = build_queue([], visits, FakeClient(), Ledger(":memory:"),
+                         beli=[_beli_save("Lilia", ranked=True)])
+    assert ranked.been == [] and ranked.left_out == {"ranked": 1}
+    saved = build_queue([], visits, FakeClient(), Ledger(":memory:"),
+                        beli=[_beli_save("Lilia", ranked=False)])
+    assert [m.match.name for m in saved.been] == ["Lilia"] and saved.left_out == {}

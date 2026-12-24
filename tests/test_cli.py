@@ -115,3 +115,18 @@ def test_build_app_caps_visits_to_max(tmp_path):
     data = TestClient(app).get("/api/queue").json()
     # 3 visits exist but the cap keeps only the single most-recent one
     assert len(data["been"]) == 1
+
+
+def test_a_problem_with_beli_reaches_the_page(tmp_path):
+    from fastapi.testclient import TestClient
+
+    class Account:
+        def places(self):
+            return [], "Your Beli sign-in has expired."
+
+    cfg = Config(api_key="k", saved_dir=tmp_path, db_path=tmp_path / "l.sqlite")
+    app, _ = build_app_from_config(
+        cfg, photo_source=FakeSource(), client=FakeClient(), account=Account()
+    )
+    data = TestClient(app).get("/api/queue").json()
+    assert data["notice"] == "Your Beli sign-in has expired."

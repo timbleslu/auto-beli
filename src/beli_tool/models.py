@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class RawPlace(BaseModel):
-    source: Literal["maps", "photos"]
+    source: Literal["maps", "photos", "beli"]
     name: str | None = None
     address: str | None = None
     lat: float | None = None
@@ -25,6 +25,7 @@ class RawPlace(BaseModel):
     # apart when it's only known to fall between two exports, None if unknown.
     saved_from: date | None = None
     saved_to: date | None = None
+    visits: list[date] = Field(default_factory=list)  # logged in Beli, if ranked there
 
 
 class PlaceCandidate(BaseModel):
@@ -38,6 +39,8 @@ class PlaceCandidate(BaseModel):
     # Why it's suggested, e.g. "Starred, saved 3 days before". None if not saved.
     why: str | None = None
     score: float = 0.0
+    link: str | None = None  # opens this place in Beli
+    ranked: bool = False  # already ranked in Beli
 
 
 class MatchedPlace(BaseModel):

@@ -6,8 +6,8 @@ Supersedes parts of `2026-06-27-beli-staging-tool-design.md` where noted.
 ## Goal
 
 The only work left for the user is ranking. The tool decides which restaurants
-to suggest, using geotagged photos matched against saved places, with extra
-weight on places saved around the time the photos were taken.
+to suggest, using geotagged photos matched against the places they saved **in
+Beli**, with extra weight on places saved around the time the photos were taken.
 
 ## What was wrong before
 
@@ -25,7 +25,10 @@ weight on places saved around the time the photos were taken.
 
 | Question | Decision | Why |
 |:--|:--|:--|
-| Unofficial Beli API? | Not used. | It is reverse-engineered, needs the account password, and can break or get the account flagged. What its ranking `value` field means is undocumented, so writes could publish wrong scores. Everything below works without it. |
+| Where do saves come from? | Beli, read-only, through its private API. | The saves are only in Beli, which has no export. Without them, "saved around then" and "already ranked" can't be known. The risk (it can break, or get the account flagged) was put to the user, who accepted it. Google Maps exports still work as an extra source. |
+| Post rankings through that API? | No. | What its ranking `value` field means is undocumented, so writes could publish wrong scores. |
+| Own client or a package? | `beli-client`, pinned to 0.2.0. | It refuses anything but reads and sign-in, and doesn't store the password. The exact pin is because it handles that password: read a new version before moving. |
+| Beli unreachable or session expired? | Use the last lists read, and say so on the page. | Silently dropping the saves would look like bad matching. |
 | Where does ranking happen? | In Beli. | Beli scores by comparing against places already ranked. A copy of that here would be a second ranking step. |
 | Want to Try | Kept, collapsed. | App-store reviews say Beli can import Google Maps pins itself, but only as Want to Try. Been is the gap. |
 | Is it a meal? | Use the labels Apple Photos already computed. | On-device metadata; no image leaves the Mac. No labels means "unknown", and unknown visits are kept. |
@@ -43,8 +46,16 @@ within 150 m):
 The top score wins outright if it leads by 0.15; otherwise the card lists the
 contenders. Every card can be switched to another nearby place.
 
+A place already ranked in Beli gets no bonus for that, so it can't hide a new
+place next door. It only gets the full timing bonus if Beli has a visit logged
+within a day of the photos. A visit won by a ranked place is dropped and counted;
+in a close call it's offered as "Already ranked in Beli".
+
 Save dates come from:
 
+- **Beli**: `start_dt` on each saved place. That it is the save date is inferred
+  from the name, not documented; `beli-tool login` prints the range so it can be
+  checked against a real account.
 - **Starred places** (`Saved Places.json`): exact date.
 - **Custom lists** (`Want to go.csv`): Google exports no date. The ledger
   remembers which saves were in the last export, so a save that is new in this
@@ -55,3 +66,4 @@ Save dates come from:
 - Visits where Photos labelled the pictures and none of them is food, unless a
   saved place is within 150 m.
 - Spots photographed on 15+ different days (home, work), unless saved.
+- Places already ranked in Beli.
