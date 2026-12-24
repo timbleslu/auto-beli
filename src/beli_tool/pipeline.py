@@ -6,7 +6,7 @@ from datetime import date
 
 from beli_tool.ledger import Ledger
 from beli_tool.matcher import Save, SavedPlaces, match_maps_place, match_photo_cluster
-from beli_tool.models import MatchedPlace, RawPlace
+from beli_tool.models import MatchedPlace, PlaceCandidate, RawPlace
 
 # Photographed on this many different days = home or work, not a restaurant.
 _HOME_DAYS = 15
@@ -39,6 +39,7 @@ def build_queue(
 ) -> Queue:
     q = Queue()
     ledger.date_saves(maps_places)
+    _settle_ranked(ledger, beli)
     total = len(maps_places) + min(len(photo_raws), max_visits or len(photo_raws))
     done = 0
 
@@ -84,6 +85,15 @@ def build_queue(
             skip.add(m.match.place_id)  # the same place can be on two lists
         q.want_to_try.append(m)
     return q
+
+
+def _settle_ranked(ledger: Ledger, beli: list[Save]) -> None:
+    """Take places off the to-rank list if they've been ranked in Beli since."""
+    ranked = [s for s in beli if s.ranked]
+    for card in ledger.to_rank():
+        c = PlaceCandidate(category="", **{k: card[k] for k in ("place_id", "name", "address", "lat", "lon")})
+        if any(s.place.place_id == c.place_id or (c.lat is not None and s.is_same(c)) for s in ranked):
+            ledger.mark_added(c.place_id, c.name, "been")
 
 
 def select_visits(

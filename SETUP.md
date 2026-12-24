@@ -136,19 +136,28 @@ it on a schedule (every 2 months for a year).
 ## 7. Run it
 
 From a terminal: `beli-tool run`. Or open **Beli Staging.app**. It scans, then
-shows a URL like `http://192.168.1.42:8000/?t=AbC123`. Open that on your phone
-(same Wi-Fi).
+opens the page in your browser. Scan the code on it with your phone (same Wi-Fi),
+or type in the printed address, like `http://192.168.1.42:8000/?t=AbC123`.
 
 The `?t=` token is required: it's what stops anyone else on a coffee-shop
 network from browsing your photos and location history. It changes every run.
 
-On each card:
+**Check** shows one visit at a time:
 
-- **Rank in Beli** copies the name, opens Beli and checks the card off. If Beli
-  doesn't open on the place itself, paste the name into its search.
-- **Wrong place?** lists what else was nearby.
-- **Skip** hides the place for good. The circles on the photos select several to
-  skip at once.
+- **Yes** (swipe right, or →) sends the place to Rank.
+- **No** (swipe left, or ←) asks which nearby place it was. "None of these" drops
+  the photos; the place can still be suggested for another visit.
+- Tap the right or left side of the photo to see the others from that visit.
+
+**Rank** lists what you confirmed:
+
+- Type a review if you want one. It saves as you type and shows up on your phone.
+- **Rank in Beli** (on the phone) copies the review, opens the place in Beli and
+  takes it off the list. If Beli doesn't open on the place itself, tap **Copy
+  name** and use its search.
+- **Remove** means it's the right place but you don't want to rank it.
+
+**Undo** at the bottom (or `z`) takes back the last thing you did.
 
 ---
 
@@ -165,8 +174,8 @@ On each card:
 | "Couldn't read your Beli lists" | Beli was unreachable or changed its private API. The last lists it read are used until it works again. |
 | "Beli counts N saved places, so some didn't come through" | The list is incomplete, so some saves won't be matched. Please open an issue. |
 | Phone can't load the URL | Different Wi-Fi, or the `?t=` token is missing/stale. |
-| A visit matched the wrong restaurant | Tap **Wrong place?** GPS drifts indoors; the nearest food hit isn't always right. |
-| A meal is missing | See "left out" at the bottom of the page. No food was recognized in the photos, or it's somewhere you photograph constantly. Saving the place brings it back. |
+| A visit matched the wrong restaurant | Say No and pick the right one. GPS drifts indoors; the nearest food hit isn't always right. |
+| A meal is missing | See "left out" under Check once you've been through everything. No food was recognized in the photos, or it's somewhere you photograph constantly. Saving the place brings it back. |
 | Places under "Couldn't match" | No restaurant found there: a home-cooked meal, a park, a bad GPS fix. |
 
 **Still stuck? Read the log.** Every run appends to

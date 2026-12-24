@@ -3,8 +3,8 @@
 Suggests restaurants for you to rank in Beli, so ranking is the only part left
 to do. It matches your geotagged photos against the places you've saved in Beli,
 gives extra weight to places saved around the time the photos were taken, and
-leaves out what you've already ranked. The result is a list on your phone: tap
-**Rank in Beli** and rank.
+leaves out what you've already ranked. You swipe to confirm each match, type a
+review if you want one, and rank.
 
 How a photo becomes a suggestion:
 
@@ -73,11 +73,14 @@ Pushing a `v*` tag builds and publishes it via GitHub Actions (`.github/workflow
 
 1. `beli-tool run`. It asks you to sign in to Beli if you haven't for about a
    week.
-2. Open the printed `http://<ip>:8000/?t=<token>` URL on your phone (same Wi-Fi).
-   The token in the URL keeps others on the network out; open the whole URL.
-3. Tap **Rank in Beli**: it copies the name, opens Beli and checks the card off.
-   Beli gives some places a direct link; for the rest, paste the name into its
-   search. **Undo** if you didn't get to it.
+2. The page opens in your browser. Scan the code on it to use your phone too
+   (same Wi-Fi); the two stay in step.
+3. **Check**: swipe right (or →) if that's the place, left (or ←) if not.
+   Left asks which nearby place it was, or drops the photos.
+4. **Rank**: type a review for a confirmed place, easiest on the laptop. On the
+   phone, **Rank in Beli** opens Beli with your review copied, ready to paste.
+   Beli gives some places a direct link; for the rest the name is copied first,
+   for its search, and the review is one more tap. **Undo** if you didn't get to it.
 
 **Rescan** (top right) re-reads your photos and Beli lists in place: no need to
 quit and reopen. Cached lookups make it cheap.

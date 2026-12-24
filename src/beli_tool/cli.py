@@ -5,6 +5,8 @@ import logging
 import secrets
 import socket
 import sys
+import threading
+import webbrowser
 
 import uvicorn
 from fastapi import FastAPI
@@ -104,7 +106,7 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
     if hits:
         print(f"  {hits} lookup(s) served from cache — no API charge.", flush=True)
     print(
-        f"Ready: {len(queue.been)} to rank, {len(queue.want_to_try)} to try, "
+        f"Ready: {len(queue.been)} to check, {len(ledger.to_rank())} waiting to be ranked, "
         f"{len(queue.review)} unmatched.",
         flush=True,
     )
@@ -121,7 +123,7 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
 
 
 def build_app_from_config(
-    cfg: Config, photo_source=None, client=None, token=None, account=None
+    cfg: Config, photo_source=None, client=None, token=None, account=None, phone_url=None
 ) -> tuple[FastAPI, Ledger]:
     photo_source = photo_source or OsxPhotosSource(
         since=cfg.since,
@@ -151,6 +153,7 @@ def build_app_from_config(
         token=token,
         rebuild=rebuild,
         obsidian_log=obsidian_log,
+        phone_url=phone_url,
     )
     return app, ledger
 
@@ -228,15 +231,23 @@ def main(argv: list[str] | None = None) -> None:
         )
         raise SystemExit(1)
     token = secrets.token_urlsafe(8)
+    port = 8000
+    url = f"http://{local_ip()}:{port}/?t={token}"
     try:
-        app, _ = build_app_from_config(cfg, photo_source=source, token=token, account=account)
+        app, _ = build_app_from_config(
+            cfg, photo_source=source, token=token, account=account, phone_url=url
+        )
     except PlacesError as e:  # setup mistake: print the fix, not a traceback
         log.error("places: %s", e)
         print(f"\n{e}\n", file=sys.stderr)
         if logged_to:
             print(f"(logged to {logged_to})", file=sys.stderr)
         raise SystemExit(1)
-    port = 8000
-    url = f"http://{local_ip()}:{port}/?t={token}"
-    print(f"\n  Beli staging ready → open  {url}  on your phone\n")
+    print(
+        "\n  Ready. Opening in your browser; scan the code there to use your phone,\n"
+        f"  or type this address into it: {url}\n"
+    )
+    opening = threading.Timer(1, webbrowser.open, [f"http://127.0.0.1:{port}/?t={token}"])
+    opening.daemon = True
+    opening.start()
     uvicorn.run(app, host="0.0.0.0", port=port)

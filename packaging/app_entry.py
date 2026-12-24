@@ -96,8 +96,9 @@ def main() -> None:
 
     notify("Matching your places… almost there.")
     token = secrets.token_urlsafe(8)
+    url = f"http://{local_ip()}:{PORT}/?t={token}"
     try:
-        app, _ = build_app_from_config(cfg, photo_source=source, token=token)
+        app, _ = build_app_from_config(cfg, photo_source=source, token=token, phone_url=url)
     except PlacesError as e:  # key/billing/quota: show the fix, not a stack trace
         log.error("places: %s", e)
         dialog(str(e))
@@ -108,7 +109,6 @@ def main() -> None:
         log.exception("unexpected failure while building the worklist")
         dialog(f"Something went wrong.\n\nDetails were written to:\n{LOG_PATH}")
         return
-    url = f"http://{local_ip()}:{PORT}/?t={token}"
     log.info("serving on %s", url.split("?")[0])  # no token in the log
     threading.Thread(target=announce_when_ready, args=(url,), daemon=True).start()
     uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")  # blocks, keeps app alive

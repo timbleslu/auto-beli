@@ -29,6 +29,8 @@ Beli**, with extra weight on places saved around the time the photos were taken.
 | Post rankings through that API? | No. | What its ranking `value` field means is undocumented, so writes could publish wrong scores. |
 | Own client or a package? | `beli-client`, pinned to 0.2.0. | It refuses anything but reads and sign-in, and doesn't store the password. The exact pin is because it handles that password: read a new version before moving. |
 | Beli unreachable or session expired? | Use the last lists read, and say so on the page. | Silently dropping the saves would look like bad matching. |
+| What's left for the user? | Confirm the match, write the review, rank. | One question per card ("is this the place?"), answered by swipe, button or arrow key. Confirming and ranking are separate lists, so neither interrupts the other. |
+| Where are reviews written? | On the page, saved on the Mac. | Typing is easiest on the laptop and Beli is on the phone. The Mac holds the text; the phone copies it. Posting it to Beli would mean writing through the private API, which is ruled out below. |
 | Where does ranking happen? | In Beli. | Beli scores by comparing against places already ranked. A copy of that here would be a second ranking step. |
 | Want to Try | Kept, collapsed. | App-store reviews say Beli can import Google Maps pins itself, but only as Want to Try. Been is the gap. |
 | Is it a meal? | Use the labels Apple Photos already computed. | On-device metadata; no image leaves the Mac. No labels means "unknown", and unknown visits are kept. |
@@ -44,7 +46,7 @@ within 150 m):
           + 0.8 x closeness in time (halves every 14 days between save and visit)
 
 The top score wins outright if it leads by 0.15; otherwise the card lists the
-contenders. Every card can be switched to another nearby place.
+contenders. Saying No to a match offers the other nearby places.
 
 A place already ranked in Beli gets no bonus for that, so it can't hide a new
 place next door. It only gets the full timing bonus if Beli has a visit logged

@@ -136,3 +136,12 @@ def test_place_already_ranked_in_beli_is_not_suggested():
     saved = build_queue([], visits, FakeClient(), Ledger(":memory:"),
                         beli=[_beli_save("Lilia", ranked=False)])
     assert [m.match.name for m in saved.been] == ["Lilia"] and saved.left_out == {}
+
+
+def test_ranking_in_beli_clears_the_place_from_the_rank_list():
+    # Confirmed from an OpenStreetMap result, so the ids differ: name and spot decide.
+    led = Ledger(":memory:")
+    for place_id, name in (("osm:1", "Lilia"), ("osm:2", "Dhamaka")):
+        led.confirm({"place_id": place_id, "name": name, "address": "", "lat": 40.7, "lon": -73.9})
+    build_queue([], [], FakeClient(), led, beli=[_beli_save("Lilia", ranked=True)])
+    assert [c["name"] for c in led.to_rank()] == ["Dhamaka"]

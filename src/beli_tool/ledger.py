@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import threading
@@ -46,6 +47,14 @@ class Ledger:
                 """CREATE TABLE IF NOT EXISTS saves (
                     list TEXT, name TEXT, url TEXT, exported TEXT,
                     PRIMARY KEY (list, name, url)
+                )"""
+            )
+            # What the page needs to show a confirmed place, kept apart from the
+            # queue so that it outlives a rescan. Rows are never removed: whether
+            # one is still to rank is up to its `handled` action.
+            self.conn.execute(
+                """CREATE TABLE IF NOT EXISTS confirmed (
+                    place_id TEXT PRIMARY KEY, card TEXT, review TEXT DEFAULT ''
                 )"""
             )
             self.conn.commit()
@@ -115,6 +124,33 @@ class Ledger:
 
     def mark_dismissed(self, place_id, name="", bucket="") -> None:
         self._upsert(place_id, name, bucket, None, "dismissed")
+
+    def confirm(self, card: dict) -> None:
+        """The user said yes, that's the place. Any review written before is kept."""
+        self._upsert(card["place_id"], card["name"], "been", None, "confirmed")
+        with self._lock:
+            self.conn.execute(
+                """INSERT INTO confirmed (place_id, card) VALUES (?, ?)
+                   ON CONFLICT(place_id) DO UPDATE SET card = excluded.card""",
+                (card["place_id"], json.dumps(card)),
+            )
+            self.conn.commit()
+
+    def to_rank(self) -> list[dict]:
+        """Confirmed places not ranked yet, oldest confirmation first."""
+        with self._lock:
+            rows = self.conn.execute(
+                """SELECT card, review FROM confirmed JOIN handled USING (place_id)
+                   WHERE action = 'confirmed' ORDER BY confirmed.rowid"""
+            ).fetchall()
+        return [{**json.loads(card), "review": review} for card, review in rows]
+
+    def set_review(self, place_id: str, review: str) -> None:
+        with self._lock:
+            self.conn.execute(
+                "UPDATE confirmed SET review = ? WHERE place_id = ?", (review, place_id)
+            )
+            self.conn.commit()
 
     def undo(self, place_id: str) -> None:
         with self._lock:

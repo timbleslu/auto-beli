@@ -267,3 +267,66 @@ def test_correcting_a_card_settles_its_visits():
     assert not led.is_handled("b1")
     client.post("/api/undo", json=body)
     assert led.handled_ids() == set()
+
+
+# ---- check, review, rank -----------------------------------------------------
+
+_LILIA = {"place_id": "b1", "name": "Lilia", "address": "567 Union Ave", "lat": 40.7, "lon": -73.9,
+          "link": None, "visit_date": "2026-04-12", "photo_refs": ["uuid-b1"],
+          "visit_refs": ["uuid-b1"]}
+
+
+def _to_rank(client):
+    return client.get("/api/queue").json()["to_rank"]
+
+
+def test_confirmed_place_moves_to_the_rank_list_and_survives_a_rescan():
+    client = TestClient(create_app(_queue(), Ledger(":memory:"), rebuild=lambda: Queue()))
+    client.post("/api/confirm", json=_LILIA)
+    data = client.get("/api/queue").json()
+    assert data["been"] == []
+    assert data["to_rank"] == [{**_LILIA, "review": ""}]
+    client.post("/api/rescan")
+    assert [p["name"] for p in _to_rank(client)] == ["Lilia"]
+
+
+def test_review_is_kept_through_ranking_and_undo():
+    client = TestClient(create_app(_queue(), Ledger(":memory:")))
+    client.post("/api/confirm", json=_LILIA)
+    client.post("/api/review", json={"place_id": "b1", "review": "Get the\nagnolotti"})
+    client.post("/api/added", json={"place_id": "b1", "name": "Lilia", "bucket": "been"})
+    assert _to_rank(client) == []
+    client.post("/api/confirm", json=_LILIA)  # what Undo sends
+    assert _to_rank(client)[0]["review"] == "Get the\nagnolotti"
+
+
+def test_undoing_a_yes_puts_the_card_back():
+    q = _queue()
+    q.been[0].visit_refs = ["uuid-b1"]
+    client = TestClient(create_app(q, Ledger(":memory:")))
+    client.post("/api/confirm", json=_LILIA)
+    client.post("/api/undo", json={"place_id": "b1", "visit_refs": ["uuid-b1"]})
+    data = client.get("/api/queue").json()
+    assert len(data["been"]) == 1 and data["to_rank"] == []
+
+
+def test_ranking_a_confirmed_place_logs_its_details_after_a_rescan():
+    log = FakeLog()
+    app = create_app(_queue(), Ledger(":memory:"), obsidian_log=log, rebuild=lambda: Queue())
+    client = TestClient(app)
+    client.post("/api/confirm", json=_LILIA)
+    client.post("/api/rescan")
+    client.post("/api/added", json={"place_id": "b1", "name": "Lilia", "bucket": "been"})
+    assert log.rows == [("Lilia", "been", None, "567 Union Ave", date(2026, 4, 12))]
+
+
+def test_page_files_and_qr_code_need_the_token():
+    app = create_app(_queue(), Ledger(":memory:"), token="s3cret", phone_url="http://x/?t=s3cret")
+    paths = ("/assets/app.js", "/assets/deck.js", "/assets/rank.js", "/assets/util.js",
+             "/assets/style.css", "/api/qr")
+    assert {TestClient(app).get(p).status_code for p in paths} == {403}
+    client = TestClient(app)
+    client.get("/?t=s3cret")
+    assert {client.get(p).status_code for p in paths} == {200}
+    assert client.get("/assets/index.html").status_code == 404
+    assert "svg" in client.get("/api/qr").headers["content-type"]
