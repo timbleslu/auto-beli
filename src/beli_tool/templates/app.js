@@ -1,8 +1,7 @@
 /* What's on screen, and keeping it in step with the Mac. The deck and the rank
    list each draw themselves; every change goes through act(). */
 import {$, copy, post} from './util.js';
-import {answer, deckBusy, drawDeck, notFood, pressNumber, split} from './deck.js';
-import {endSplit, splitting} from './split.js';
+import {answer, deckBusy, drawDeck, notFood, pressNumber, somewhereElse, uncheckAll} from './deck.js';
 import {viewing} from './viewer.js';
 import {drawRank, rankBusy, withEdits} from './rank.js';
 
@@ -11,10 +10,10 @@ let changes = 0;    // bumped by every change, so a refresh from before it is ig
 let inFlight = 0;
 export const changed = () => { changes++; };
 
-export function draw(fresh = false){
+export function draw(){
   $('n-check').textContent = state.deck.length + state.more || '';
   $('n-rank').textContent = state.rank.length || '';
-  drawDeck(fresh); drawRank();
+  drawDeck(); drawRank();
 }
 
 export function show(view){
@@ -39,10 +38,12 @@ export async function refresh(force = false){
     return;
   }
   if(seen !== changes || (!force && (deckBusy() || rankBusy()))) return;
-  const asking = state.deck.find(it => it.asking)?.key;
+  const asking = state.deck.find(it => it.asking);
   state.deck = q.been.map(it => {
     const key = it.visit_refs[0] || it.place_id;
-    return {...it, key, asking: key === asking};
+    // Its first visit can change when photos are taken off, so go by a photo.
+    return {...it, key, asking: Boolean(asking) &&
+      (asking.photo_refs.length ? it.photo_refs.includes(asking.photo_refs[0]) : key === asking.key)};
   });
   // Whatever comes in, the card being looked at stays on top.
   const top = state.deck.findIndex(it => it.photo_refs.includes(state.keep));
@@ -117,12 +118,12 @@ async function rescan(){
 $('rescan').onclick = rescan;
 document.querySelectorAll('[data-view-to]').forEach(b => b.onclick = () => show(b.dataset.viewTo));
 document.addEventListener('keydown', e => {
-  if(splitting() && !viewing() && e.key === 'Escape') return endSplit();
-  if(viewing() || splitting() || e.target.matches('textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if(viewing() || e.target.matches('textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
   if(e.key === 'ArrowRight') answer(true);
   else if(e.key === 'ArrowLeft') answer(false);
   else if(e.key === 'f') notFood();
-  else if(e.key === 's') split();
+  else if(e.key === 's') somewhereElse();
+  else if(e.key === 'Escape') uncheckAll();
   else if(/^\d$/.test(e.key)) pressNumber(Number(e.key));
   else if(e.key === 'z') undo();
 });

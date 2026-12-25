@@ -59,13 +59,14 @@ otherwise unclear visits within 50 m that share half their options go together. 
 card's place is decided by the average score over its visits. In a simulated
 history with repeat visits this gave 647 cards for 610 restaurants, down from 925;
 70 of them mix two neighbours, up from 55. So a card with an unclear visit, or with
-photos that moved 40 m after half an hour, asks "From two places?", and any card can
-be split. A split is stored per photo, so it survives a rescan, and the photos that
+photos that moved 40 m after half an hour, asks "From two places?", until the user has
+taken photos off it. On any card, checked photos can be given their own card or dropped
+as not food, and the next answer is about the rest. A split is stored per photo, so it survives a rescan, and the photos that
 were split off can't be matched to the place they were split from.
 
-### None of these
+### Look harder
 
-Each answer rules out everything shown and looks further:
+None of the places shown fit. Each time this rules out everything shown and looks further:
 
 | Search | Around the photos | Saved around the visit | Shown |
 |:--|:--|:--|:--|
@@ -78,8 +79,8 @@ offered too, as picking it settles the photos. In Couldn't place the user can se
 by name (saves, then downloaded restaurants within 25 km, or the name as typed), have
 the photos asked about again, or drop them.
 
-Only "Not food" drops photos for good, for the whole card or for photos picked in
-Split. Before 0.13.0 "None of these" did too. Those visits come back once, at search
+Only "Not food" drops photos for good, for the whole card or for the checked photos.
+Before 0.13.0 "None of these" did too. Those visits come back once, at search
 1, with the places that were turned down left out. Where one of the options was a
 ranked place they start over, since picking that was stored the same way.
 

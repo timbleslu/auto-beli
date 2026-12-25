@@ -238,7 +238,8 @@ def split_visit(raw: RawPlace, splits: dict) -> list[RawPlace]:
     if not parts or set(parts) == {(raw.split, raw.not_places, raw.search)}:
         return [raw]
     return [
-        visit_from(points).model_copy(update={"split": label, "not_places": not_places, "search": search})
+        visit_from(points).model_copy(update={
+            "split": label, "not_places": not_places, "search": search, "sorted": True})
         for (label, not_places, search), points in parts.items()
     ]
 
@@ -341,8 +342,10 @@ def merge_visits(group: list[MatchedPlace]) -> MatchedPlace:
             "raw": raw,
             "visit_refs": [m.raw.photo_ref for m in group if m.raw.photo_ref],
             "visits": group,
-            "mixed": any(_moved(m.raw) for m in group)
-            or (len(group) > 1 and any(m.status == "ambiguous" for m in group)),
+            "mixed": not any(m.raw.sorted for m in group) and (
+                any(_moved(m.raw) for m in group)
+                or (len(group) > 1 and any(m.status == "ambiguous" for m in group))
+            ),
         }
     )
 

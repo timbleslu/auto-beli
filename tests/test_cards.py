@@ -82,7 +82,7 @@ def test_every_photo_of_a_place_is_on_its_card():
 def test_an_unclear_visit_joins_the_likeliest_place_next_to_it():
     clear, unclear = _meal((2026, 4, 1), "a", metres=-20), _meal((2026, 5, 1), "b", metres=25)
     [card] = _cards(_app([clear, unclear], Map(Lilia=0, Bar=50)))
-    assert card["name"] == "Lilia" and card["mixed"]  # so the page points at Split
+    assert card["name"] == "Lilia" and card["mixed"]  # so the page asks if they're from two places
 
 
 def test_unclear_visits_to_one_spot_share_a_card():
@@ -119,6 +119,13 @@ def test_a_split_card_stays_when_the_other_half_is_answered():
     app.post("/api/confirm", json={"place_id": "Lilia", "name": "Lilia", "visit_refs": ["a"], "photo_refs": ["a"]})
     [card] = _cards(app)
     assert card["photo_refs"] == ["b"] and _choices(card) == ["Bar"]
+
+
+def test_a_card_the_user_took_photos_off_is_not_asked_about_two_places_again():
+    app = _app([_meal((2026, 4, 1), "a", ("b", 45, 50), ("c", 50, 50))], Map(Lilia=0))
+    assert [c["mixed"] for c in _cards(app)] == [True]
+    app.post("/api/drop", json={"photo_refs": ["c"]})
+    assert [(c["photo_refs"], c["mixed"]) for c in _cards(app)] == [(["a", "b"], False)]
 
 
 # ---- none of these ----

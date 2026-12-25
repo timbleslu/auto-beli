@@ -165,7 +165,7 @@ for a laptop; on a phone, scroll the card.
 - **Yes** (swipe right, or →) sends the place to Rank.
 - **No** (swipe left, or ←) asks which nearby place it was. Click it, or press its
   number.
-- **None of these** (or `0`) looks further each time:
+- **Look harder** (or `0`), if it was none of these, looks further each time:
   1. Places you saved on Beli in the two weeks before and after, wherever they are.
   2. Then the card goes to the end. When it comes up again, it lists places within
      0.3 miles and what you saved within three months.
@@ -173,10 +173,11 @@ for a laptop; on a phone, scroll the card.
      search for the restaurant by name, put the photos back in Check, or drop them.
 - **Not food** (or `f`) drops all the photos on the card for good. It's the only
   answer that does; the others keep them.
-- **Split or drop some photos** (or `s`): click the ones that don't belong, or a date
-  for that whole visit. **Another place** gives them their own card, which comes next;
-  **Not food** drops just those. The card says "From two places?" where that looks
-  likely.
+- **Checkboxes** take some photos off a card: check them, or a date for that whole
+  visit. Then **Not food** (or `f`) drops just those, and **Somewhere else** (or `s`)
+  gives them their own card, which comes next. Your answer to the card is then about
+  the photos that are left. Esc unchecks all. The card says "From two places?" where
+  that looks likely.
 - Click a photo to see all of it, full size. ← and → go through the rest; click it
   or press Esc to close. Pointing at a small photo shows it on the card.
 - On the map, the blue dot is where the photos were taken and the pin is the
