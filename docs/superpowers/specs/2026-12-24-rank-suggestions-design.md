@@ -51,6 +51,33 @@ within 150 m):
 The top score wins outright if it leads by 0.15; otherwise the card lists the
 contenders. Saying No to a match offers the other nearby places.
 
+### One card per restaurant
+
+Visits won by the same place share a card, with all their photos. An unclear visit
+joins the likeliest place it could be if a visit clearly there was within 50 m;
+otherwise unclear visits within 50 m that share half their options go together. The
+card's place is decided by the average score over its visits. In a simulated
+history with repeat visits this gave 647 cards for 610 restaurants, down from 925;
+70 of them mix two neighbours, up from 55. So a card with an unclear visit, or with
+photos that moved 40 m after half an hour, asks "From two places?", and any card can
+be split. A split is stored per photo, so it survives a rescan, and the photos that
+were split off can't be matched to the place they were split from.
+
+### None of these
+
+Each answer rules out everything shown and looks further:
+
+| Search | Around the photos | Saved around the visit | Shown |
+|:--|:--|:--|:--|
+| 1, right away | anywhere | 14 days | 8 |
+| 2, after all other cards | 500 m | 90 days | 10 saves, 20 in all |
+| none left, "Still no" | | | moved to Couldn't place |
+
+A search with nothing new to show is skipped. A place that's already ranked is
+offered too, as picking it settles the photos. In Couldn't place the user can search
+by name (saves, then downloaded restaurants within 25 km, or the name as typed), have
+the photos asked about again, or drop them.
+
 A place already ranked in Beli gets the same 0.5, plus the timing bonus if Beli
 has a visit logged within a day of the photos. A visit won by a ranked place is
 dropped and counted; in a close call it's offered as "Already ranked in Beli",

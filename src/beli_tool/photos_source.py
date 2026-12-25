@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import logging
 import os
+import subprocess
+import tempfile
+import threading
 from datetime import date, datetime
 from typing import Protocol
 
 from beli_tool.clustering import PhotoPoint
+
+log = logging.getLogger(__name__)
+_BROWSER_TYPES = (".jpg", ".jpeg", ".png", ".gif", ".webp")
 
 
 # Words in the labels Apple Photos puts on food and drink pictures. Matched per
@@ -48,7 +55,7 @@ class PhotoSource(Protocol):
 class OsxPhotosSource:
     """Reads the local Apple Photos library; keeps only GPS-stamped, dated photos.
 
-    The matched photos are indexed by UUID so ``thumbnail_path`` can resolve a
+    The matched photos are indexed by UUID so ``file_for`` can resolve a
     card's image to a browser-displayable derivative without re-reading the
     library per request. osxphotos works on a snapshot taken when the library is
     opened, so each scan after the first reopens it to see new photos.
@@ -64,6 +71,7 @@ class OsxPhotosSource:
         self._by_uuid: dict = {}
         self._on_progress = on_progress
         self._scanned = False
+        self._converted: tempfile.TemporaryDirectory | None = None
 
     def _get_db(self):
         if self._db is None:
@@ -111,18 +119,41 @@ class OsxPhotosSource:
             out.append(PhotoPoint(id=p.uuid, lat=loc[0], lon=loc[1], taken=p.date, food=food, rough=rough))
         return out
 
-    def thumbnail_path(self, uuid: str) -> str | None:
-        """Resolve a photo UUID to a small, browser-displayable image file.
+    def file_for(self, uuid: str, size: str = "small") -> str | None:
+        """An image file a browser can show, None if the photo is unknown.
 
-        Prefers a JPEG derivative (the originals are often HEIC, which browsers
-        can't show); falls back to the original. Returns None if unknown.
+        "small" and "medium" are copies Photos already keeps; "full" is the whole
+        picture, as edited. Without the original (it can be only in iCloud), the
+        biggest copy has to do.
         """
         p = self._by_uuid.get(uuid)
         if p is None:
             return None
-        derivatives = [d for d in (p.path_derivatives or []) if d and os.path.exists(d)]
-        if derivatives:
-            return min(derivatives, key=os.path.getsize)
-        if p.path and os.path.exists(p.path):
-            return p.path
-        return None
+        copies = sorted(
+            (d for d in p.path_derivatives or [] if d.lower().endswith(_BROWSER_TYPES) and os.path.exists(d)),
+            key=os.path.getsize,
+        )
+        whole = next((f for f in (getattr(p, "path_edited", None), p.path) if f and os.path.exists(f)), None)
+        if size == "full" or not copies:
+            if whole and not whole.lower().endswith(_BROWSER_TYPES):
+                whole = self._as_jpeg(uuid, whole)
+            return whole or (copies[-1] if copies else None)
+        return copies[0] if size == "small" else copies[-1]
+
+    def _as_jpeg(self, uuid: str, path: str) -> str | None:
+        """iPhone originals are HEIC, which only Safari shows. sips is part of macOS."""
+        if self._converted is None:  # emptied when the tool quits
+            self._converted = tempfile.TemporaryDirectory(prefix="beli-tool-")
+        out = os.path.join(self._converted.name, f"{uuid}.jpg")
+        if not os.path.exists(out):
+            partial = f"{out}.{threading.get_ident()}.jpg"
+            try:
+                subprocess.run(
+                    ["sips", "-s", "format", "jpeg", "-Z", "3200", path, "--out", partial],
+                    check=True, capture_output=True, timeout=30,
+                )
+                os.replace(partial, out)
+            except (OSError, subprocess.SubprocessError) as e:
+                log.error("photo conversion: %s", type(e).__name__)
+                return None
+        return out

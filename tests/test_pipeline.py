@@ -247,4 +247,4 @@ def test_a_merged_card_opens_on_the_visit_its_date_is_from():
                     beli=[_dated_save("g1", "Dhamaka", saved_on, lat=40.7003)])
     (card,) = q.been
     assert card.raw.visit_date == first.visit_date
-    assert card.raw.photo_refs == card.visit_refs == card.photo_visits == ["dinner", "again"]
+    assert card.raw.photo_refs == card.visit_refs == ["dinner", "again"]

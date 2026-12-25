@@ -166,7 +166,7 @@ def build_app_from_config(
         return scan(cfg, photo_source, client, ledger, account)
 
     queue = rebuild()
-    photo_resolver = getattr(photo_source, "thumbnail_path", None)
+    photo_resolver = getattr(photo_source, "file_for", None)
     obsidian_log = ObsidianLog(cfg.obsidian_log) if cfg.obsidian_log else None
     if obsidian_log:
         print(f"  Mirroring adds to {cfg.obsidian_log}", flush=True)

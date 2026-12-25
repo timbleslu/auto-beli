@@ -23,7 +23,6 @@ _ZOOM = 14  # the most detailed there is; one tile is about 2 km across
 _EXTENT = 4096
 _WORLD = _EXTENT * 2**_ZOOM
 _WIDTH = 360
-_STRIP, _TALL = 150, 400  # heights: under the photos, and in place of them
 _MARGIN_X = 44
 _CLOSEST = 0.6  # metres per pixel; closer in there's nothing to recognise
 _ROADS = {  # width in pixels; anything else (paths, driveways) is left out
@@ -50,9 +49,8 @@ class StreetMap:
         self._offline_until = 0.0
 
     def svg(self, visit: tuple[float, float], pins: list[tuple[float, float, str]],
-            rough: bool = False, tall: bool = False) -> str:
+            rough: bool = False, height: int = 150) -> str:
         """The visit as a blue dot, and a labelled pin for each place."""
-        height = _TALL if tall else _STRIP
         here = _project(*visit)
         spots = [_project(lat, lon) for lat, lon, _ in pins]
         metre = _WORLD / (40_075_017 * math.cos(math.radians(visit[0])))  # in map units

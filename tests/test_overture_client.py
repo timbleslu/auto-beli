@@ -99,3 +99,10 @@ def test_no_internet_is_reported_and_keeps_what_is_here(world):
     assert _names(c, 40.7176, -73.9525) == ["Lilia"]
     c.prefetch_nearby([(40.7176, -73.9525)])  # already here, so nothing's wrong
     assert c.problem is None
+
+
+def test_finds_a_place_by_name_beyond_the_photos(world):
+    c = _client(world)
+    c.prefetch_nearby([(48.8536, 2.3807)])
+    assert [p["name"] for p in c.find_food("clam", 48.86, 2.39)] == ["Clamato"]
+    assert c.find_food("clam", 40.7175, -73.9524) == []  # another city

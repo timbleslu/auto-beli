@@ -6,6 +6,7 @@ import sqlite3
 import threading
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 from beli_tool.models import RawPlace
 
@@ -57,7 +58,53 @@ class Ledger:
                     place_id TEXT PRIMARY KEY, card TEXT, review TEXT DEFAULT ''
                 )"""
             )
+            # Photos the user moved to a card of their own, or said "None of these"
+            # about. The latest row for a photo counts, except that every row's
+            # places stay ruled out.
+            self.conn.execute(
+                """CREATE TABLE IF NOT EXISTS splits (
+                    n INTEGER PRIMARY KEY, photo TEXT, label TEXT, not_places TEXT, search INTEGER
+                )"""
+            )
             self.conn.commit()
+
+    def split(self, photos: list[str], not_places: list[str] = (), search: int = 0) -> None:
+        label = uuid4().hex
+        with self._lock:
+            self.conn.executemany(
+                "INSERT INTO splits (photo, label, not_places, search) VALUES (?, ?, ?, ?)",
+                [(p, label, json.dumps(list(not_places)), search) for p in photos],
+            )
+            self.conn.commit()
+
+    def unsplit(self, photos: list[str]) -> None:
+        """Take back the latest split of these photos."""
+        with self._lock:
+            self.conn.executemany(
+                "DELETE FROM splits WHERE n = (SELECT max(n) FROM splits WHERE photo = ?)",
+                [(p,) for p in photos],
+            )
+            self.conn.commit()
+
+    def put_back(self, photos: list[str]) -> None:
+        """Forget every "None of these" about these photos, but not how they were split."""
+        with self._lock:
+            self.conn.executemany(
+                "DELETE FROM splits WHERE photo = ? AND search > 0", [(p,) for p in photos]
+            )
+            self.conn.commit()
+
+    def splits(self) -> dict[str, tuple[str, frozenset[str], int]]:
+        """photo -> (the card it's on, the places it isn't from, how far to look)."""
+        out: dict[str, tuple[str, frozenset[str], int]] = {}
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT photo, label, not_places, search FROM splits ORDER BY n"
+            ).fetchall()
+        for photo, label, not_places, search in rows:
+            ruled_out = out[photo][1] if photo in out else frozenset()
+            out[photo] = (label, ruled_out | set(json.loads(not_places)), search)
+        return out
 
     def handled_ids(self, bucket: str | None = None) -> set[str]:
         """Places already dealt with, so not to be shown again.
@@ -126,7 +173,22 @@ class Ledger:
         self._upsert(place_id, name, bucket, None, "dismissed")
 
     def confirm(self, card: dict) -> None:
-        """The user said yes, that's the place. Any review written before is kept."""
+        """The user said yes, that's the place. Any review written before is kept,
+        and so are the photos if it was already waiting to be ranked."""
+        with self._lock:
+            row = self.conn.execute(
+                """SELECT card FROM confirmed JOIN handled USING (place_id)
+                   WHERE place_id = ? AND action = 'confirmed'""", (card["place_id"],)
+            ).fetchone()
+        before = json.loads(row[0]) if row else None
+        if before and not set(card["photo_refs"]) <= set(before["photo_refs"]):
+            card = {
+                **card,
+                "photo_refs": list(dict.fromkeys(before["photo_refs"] + card["photo_refs"])),
+                "visit_refs": list(dict.fromkeys(before["visit_refs"] + card["visit_refs"])),
+                "visit_date": max(before["visit_date"] or "", card["visit_date"] or "") or None,
+                "before": before,  # for undo
+            }
         self._upsert(card["place_id"], card["name"], "been", None, "confirmed")
         with self._lock:
             self.conn.execute(
@@ -137,13 +199,13 @@ class Ledger:
             self.conn.commit()
 
     def to_rank(self) -> list[dict]:
-        """Confirmed places not ranked yet, oldest confirmation first."""
+        """Confirmed places not ranked yet, the latest on top, ready for its review."""
         with self._lock:
             rows = self.conn.execute(
                 """SELECT card, review FROM confirmed JOIN handled USING (place_id)
-                   WHERE action = 'confirmed' ORDER BY confirmed.rowid"""
+                   WHERE action = 'confirmed' ORDER BY ts DESC, confirmed.rowid DESC"""
             ).fetchall()
-        return [{**json.loads(card), "review": review} for card, review in rows]
+        return [{**_card(card), "review": review} for card, review in rows]
 
     def done(self) -> list[dict]:
         """Places that have left the to-rank list, with their reviews, latest first."""
@@ -153,7 +215,7 @@ class Ledger:
                    WHERE action != 'confirmed' ORDER BY ts DESC, confirmed.rowid DESC"""
             ).fetchall()
         return [
-            {**json.loads(card), "review": review, "removed": action == "dismissed"}
+            {**_card(card), "review": review, "removed": action == "dismissed"}
             for card, review, action in rows
         ]
 
@@ -166,5 +228,21 @@ class Ledger:
 
     def undo(self, place_id: str) -> None:
         with self._lock:
-            self.conn.execute("DELETE FROM handled WHERE place_id = ?", (place_id,))
+            row = self.conn.execute(
+                """SELECT card FROM confirmed JOIN handled USING (place_id)
+                   WHERE place_id = ? AND action = 'confirmed'""", (place_id,)
+            ).fetchone()
+            before = json.loads(row[0]).get("before") if row else None
+            if before:  # only the last visit goes back to Check
+                self.conn.execute(
+                    "UPDATE confirmed SET card = ? WHERE place_id = ?", (json.dumps(before), place_id)
+                )
+            else:
+                self.conn.execute("DELETE FROM handled WHERE place_id = ?", (place_id,))
             self.conn.commit()
+
+
+def _card(text: str) -> dict:
+    card = json.loads(text)
+    card.pop("before", None)
+    return card

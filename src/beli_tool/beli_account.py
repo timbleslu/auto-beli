@@ -152,8 +152,12 @@ def _read(beli: Beli) -> tuple[list[Save], dict[str, dict]]:
     for code, rows in saved.items():
         for b in rows:
             sent["saved"].setdefault(b.id or (code, b.business.id), code)
-            if b.business.id not in places:  # ranked since: nothing left to do
-                places[b.business.id] = _save(b.business, saved_on=_day(b.start_dt))
+            saved_on = _day(b.start_dt)
+            if b.business.id not in places:
+                places[b.business.id] = _save(b.business, saved_on=saved_on)
+            else:  # ranked since: nothing left to do, but when it was saved can still help
+                raw = places[b.business.id].raw
+                raw.saved_from = raw.saved_to = saved_on
     return list(places.values()), sent
 
 

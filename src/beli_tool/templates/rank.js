@@ -1,7 +1,9 @@
 /* Rank: confirmed places. Type the review here (easiest on the laptop); on the
    phone, "Rank in Beli" copies it and opens the place. */
 import {act, changed, draw, state, toast} from './app.js';
+import {box as unplaced, drawUnplaced} from './unplaced.js';
 import {$, copy, esc, facts, photoUrl, post} from './util.js';
+import {view} from './viewer.js';
 
 const BELI = 'https://beli.app.link/';  // opens the app, for places without their own link
 const onPhone = matchMedia('(pointer: coarse)').matches;  // where the Beli app is
@@ -10,24 +12,28 @@ const edits = new Map();    // place_id -> review the Mac doesn't have yet
 const timers = new Map();
 let drawn = '';
 
-export const rankBusy = () => edits.size > 0 || document.activeElement?.matches('#rank textarea');
+const typing = () => document.activeElement?.matches('#rank textarea, #rank input');
+export const rankBusy = () => edits.size > 0 || typing();
 export const withEdits = rows =>
   rows.map(p => edits.has(p.place_id) ? {...p, review:edits.get(p.place_id)} : p);
 
 export function drawRank(){
-  const look = JSON.stringify([state.rank, state.done, state.logRatings, state.loaded]);
-  if(look === drawn || document.activeElement?.matches('#rank textarea')) return;
+  const look = JSON.stringify([state.rank, state.unplaced, state.done, state.logRatings, state.loaded]);
+  if(look === drawn || typing()) return;
   drawn = look;
-  list.innerHTML = `<div class="phone"><img alt="QR code for this page" src="/api/qr" onerror="this.parentNode.remove()">
-      <p>Scan to open this on your phone. Reviews you type here show up there, ready to paste into Beli.</p></div>`
+  drawUnplaced();
+  list.innerHTML = `<details class="phone"><summary>Rank from your phone</summary><img alt="QR code for this page" src="/api/qr" onerror="this.parentNode.remove()">
+      <p>Scan to open this on your phone. Reviews you type here show up there, ready to paste into Beli.</p></details>`
     + (state.rank.map(place).join('') || '<p class="empty">Places you say yes to land here.</p>')
     + (state.done ? `<details class="done"><summary>Done (${state.done})</summary><div></div></details>` : '');
+  const last = list.querySelector('.done');
+  if(last) last.before(unplaced); else list.append(unplaced);
 }
 
 /* ---- done: places that have left the list, with what was written ---- */
 let done = [];
 list.addEventListener('toggle', async e => {
-  if(!e.target.open) return;
+  if(!e.target.open || !e.target.matches('.done')) return;
   const r = await fetch('/api/done').catch(() => null);
   done = r?.ok ? await r.json() : [];
   e.target.lastElementChild.innerHTML = done.map((p, i) => `<article class="place">
@@ -41,7 +47,7 @@ function place(p, i){
   const ratings = state.logRatings ? `<div class="ratings">${[['😍', 'loved'], ['😐', 'fine'], ['😞', 'disliked']]
     .map(([face, value]) => `<button data-rating="${value}" aria-label="${value}" aria-pressed="false">${face}</button>`).join('')}</div>` : '';
   return `<article class="place" data-i="${i}">
-    ${p.photo_refs.length ? `<img alt="" src="${photoUrl(p.photo_refs[0])}" onerror="this.style.visibility='hidden'">` : '<span></span>'}
+    ${p.photo_refs.length ? `<img alt="Your photos" src="${photoUrl(p.photo_refs[0], 'medium')}" onerror="this.style.visibility='hidden'">` : '<span></span>'}
     <div><h2>${esc(p.name)}</h2><p class="muted">${facts(p.visit_date, p.address)}</p></div>
     <textarea aria-label="Review of ${esc(p.name)}" placeholder="Review of the restaurant, for Beli's Notes (optional)">${esc(p.review)}</textarea>
     ${ratings}
@@ -68,6 +74,7 @@ async function save(p){
   }
 }
 list.addEventListener('input', e => {
+  if(!e.target.matches('textarea')) return;
   const p = state.rank[e.target.closest('.place').dataset.i];
   p.review = e.target.value;
   edits.set(p.place_id, p.review);
@@ -79,6 +86,7 @@ addEventListener('pagehide', saveAll);
 
 /* ---- handing over to Beli ---- */
 list.addEventListener('click', e => {
+  if(unplaced.contains(e.target)) return;
   const back = done[e.target.closest('[data-back]')?.dataset.back];
   if(back){
     const {review, removed, ...card} = back;  // the Mac still has the review
@@ -86,6 +94,7 @@ list.addEventListener('click', e => {
   }
   const el = e.target.closest('.place');
   const p = el && state.rank[el.dataset.i];
+  if(p && e.target.matches('.place > img')) return view(p.photo_refs, 0);
   const rating = e.target.closest('[data-rating]');
   if(rating) return el.querySelectorAll('[data-rating]').forEach(b => b.setAttribute('aria-pressed', b === rating));
   const what = e.target.closest('[data-do]')?.dataset.do;

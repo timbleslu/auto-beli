@@ -3,7 +3,7 @@ export const $ = id => document.getElementById(id);
 // Names come from map data anyone can edit, so escape for attributes too.
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
-export const photoUrl = ref => `/api/photo/${encodeURIComponent(ref)}`;
+export const photoUrl = (ref, size = 'small') => `/api/photo/${encodeURIComponent(ref)}?size=${size}`;
 
 export const mapUrl = (ref, options) => `/api/map?${new URLSearchParams({ref, ...options})}`;
 
@@ -17,7 +17,9 @@ export async function post(path, body = {}){
   // keepalive: "Rank in Beli" leaves the page while this is in flight.
   const r = await fetch(path, {method:'POST', keepalive:true,
     headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-  if(!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `error ${r.status}`);
+  const answer = await r.json().catch(() => ({}));
+  if(!r.ok) throw new Error(answer.detail || `error ${r.status}`);
+  return answer;
 }
 
 // The page is plain http on a phone, where navigator.clipboard doesn't exist.

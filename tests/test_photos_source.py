@@ -60,10 +60,10 @@ def test_progress_callback_fires_during_scan():
     assert seen == [500, 1000]
 
 
-def test_thumbnail_path_unknown_uuid_returns_none_without_opening_library():
+def test_file_for_unknown_uuid_returns_none_without_opening_library():
     # _by_uuid is empty until points() runs; an unknown uuid must not touch osxphotos.
     src = OsxPhotosSource()
-    assert src.thumbnail_path("does-not-exist") is None
+    assert src.file_for("does-not-exist") is None
 
 
 def test_probe_returns_error_string_when_library_unopenable(monkeypatch):
@@ -124,3 +124,41 @@ def test_places_food_photos_without_a_location_from_the_timeline():
     assert [(p.id, p.lat, p.rough) for p in points] == [("dinner", 40.7, True), ("b", 41.0, False)]
     src, _ = _source_with(photos)
     assert [p.id for p in src.points(locate=lambda when: None)] == ["b"]
+
+
+def test_each_size_of_a_photo_is_one_a_browser_can_show(tmp_path, monkeypatch):
+    def file(name, size):
+        (tmp_path / name).write_bytes(b"x" * size)
+        return str(tmp_path / name)
+
+    p = FakePhoto("a", 40.0, -73.0, datetime(2026, 1, 1))
+    small, medium = file("small.jpeg", 1), file("medium.jpeg", 5)
+    p.path_derivatives, p.path = [medium, small, file("clip.mov", 9)], file("original.heic", 50)
+    src, _ = _source_with([p])
+    src.points()
+    assert (src.file_for("a"), src.file_for("a", "medium")) == (small, medium)
+
+    asked = []
+
+    def sips(command, **kw):
+        asked.append(command)
+        (tmp_path / command[-1]).write_bytes(b"jpeg")
+
+    monkeypatch.setattr("beli_tool.photos_source.subprocess.run", sips)
+    full = src.file_for("a", "full")
+    assert full.endswith(".jpg") and full == src.file_for("a", "full") and len(asked) == 1
+
+    p.path_edited = file("edited.jpeg", 40)
+    assert src.file_for("a", "full") == p.path_edited
+    p.path_edited, p.path = None, None  # the original is only in iCloud
+    assert src.file_for("a", "full") == medium
+
+
+def test_a_photo_that_cannot_be_converted_falls_back_to_the_biggest_copy(tmp_path):
+    p = FakePhoto("a", 40.0, -73.0, datetime(2026, 1, 1))
+    for name in ("copy.jpeg", "original.heic"):
+        (tmp_path / name).write_bytes(b"x")
+    p.path_derivatives, p.path = [str(tmp_path / "copy.jpeg")], str(tmp_path / "original.heic")
+    src, _ = _source_with([p])
+    src.points()
+    assert src.file_for("a", "full") == p.path_derivatives[0]  # there's no sips here, or it fails on this

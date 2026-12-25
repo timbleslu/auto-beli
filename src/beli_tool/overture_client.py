@@ -12,7 +12,7 @@ import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 
 from beli_tool.clustering import haversine_m
-from beli_tool.matcher import _norm
+from beli_tool.matcher import _norm, has_words
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +22,7 @@ _THEME = "theme=places/type=place"
 _REFRESH_DAYS = 30
 _MIN_CONFIDENCE = 0.4  # Overture's own estimate that the place exists
 _WORKERS = 8
+_FIND_M = 25_000  # searching by name goes as far as this
 _COLUMNS = [
     "id", "names.primary", "confidence", "taxonomy.hierarchy", "addresses",
     "bbox.xmin", "bbox.ymin",
@@ -97,14 +98,18 @@ class OvertureClient:
                 continue
             kept.append(row)
             words.append(name)
-        return [
-            {
-                "place_id": f"overture:{id}", "name": name, "formatted_address": address,
-                "vicinity": address, "types": ["food"],
-                "geometry": {"location": {"lat": y, "lng": x}},
-            }
-            for id, name, address, y, x in kept
-        ]
+        return [_result(*row) for row in kept]
+
+    def find_food(self, text: str, lat: float, lon: float) -> list[dict]:
+        """Places with this name around here, as far as the area was downloaded."""
+        dlat, dlon = _reach(lat, _FIND_M)
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, name, address, lat, lon FROM places "
+                "WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+                (lat - dlat, lat + dlat, lon - dlon, lon + dlon),
+            ).fetchall()
+        return [_result(*row) for row in rows if has_words(text, row[1])]
 
     # ---- downloading ----
 
@@ -187,6 +192,13 @@ class OvertureClient:
 def _reach(lat: float, radius_m: float) -> tuple[float, float]:
     """A distance in degrees of latitude and longitude."""
     return radius_m / 111_000, radius_m / (111_000 * max(cos(radians(lat)), 0.01))
+
+
+def _result(id: str, name: str, address: str, lat: float, lon: float) -> dict:
+    return {
+        "place_id": f"overture:{id}", "name": name, "formatted_address": address,
+        "vicinity": address, "types": ["food"], "geometry": {"location": {"lat": lat, "lng": lon}},
+    }
 
 
 def _place(row: dict) -> tuple | None:

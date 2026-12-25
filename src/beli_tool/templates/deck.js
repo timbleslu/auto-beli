@@ -1,7 +1,9 @@
 /* Check: one visit at a time. Right (or →) = yes, that's the place. Left (or ←)
    = no; if other places were nearby, it asks which one it was. */
 import {act, draw, show, state, toast} from './app.js';
+import {splitting, startSplit} from './split.js';
 import {$, esc, facts, mapUrl, photoUrl} from './util.js';
+import {view, viewing} from './viewer.js';
 
 const LEFT_OUT = {
   no_food: 'with no food in the photos',
@@ -16,53 +18,75 @@ const FLICK = 0.5;    // px per ms that do too
 let drawn = '';
 let drag = null;
 let flying = false;
+let sending = false;  // waiting for the Mac to say what comes next
+let dragged = 0;     // when the last drag ended, as its click still comes
 
 const choosing = it => it.asking || it.status === 'ambiguous';
-// Without photos the map takes their place, so it's drawn taller.
-const mapOf = it => mapUrl(it.visit_refs[0],
-  {...(choosing(it) && {choices:1}), ...(!it.photo_refs.length && {tall:1})});
+// The places you'd saved around then can be anywhere, so they're not on a map.
+const hasMap = it => it.search !== 1;
+const mapKind = it => `${choosing(it)}${!it.photo_refs.length}`;
+const heights = {};  // kind of card -> how tall its map is, for a width of 360
+const mapOf = it => mapUrl(it.visit_refs[0], {...(choosing(it) && {choices:1}), height:heights[mapKind(it)]});
 const top = () => document.querySelector('.card.live');
 
-export const deckBusy = () => Boolean(drag || flying);
+export const deckBusy = () => Boolean(drag || flying || sending || splitting() || viewing());
 
-export function drawDeck(){
+export function drawDeck(fresh){
+  if(splitting()) return;
   const [it, next] = state.deck;
-  const look = JSON.stringify([it?.key, it?.name, it?.visit_refs, it && choosing(it), next?.key, it ? 0 : state.other]);
-  if(look === drawn) return;
-  // A map of a new area takes a few seconds, so ask for the next few early.
-  for(const ahead of state.deck.slice(2, 6)) new Image().src = mapOf(ahead);
+  const look = JSON.stringify([it?.key, it?.name, it?.photo_refs, it && choosing(it), it?.search, next?.key, it ? 0 : state.other]);
+  if(look === drawn && !fresh) return;
   drawn = look;
+  state.keep = it?.photo_refs[0];
   $('check').innerHTML = !it ? emptyDeck()
     : `<div class="stack">${next ? card(next) : ''}${card(it, !choosing(it))}</div>`
       + answers(it);
+  document.body.classList.toggle('all-checked', state.loaded && !it);
+  if(it) drawMaps(next ? [next, it] : [it]);
+}
+
+// Drawn to fit the space the layout left for it, which depends on the screen.
+function drawMaps(cards){
+  const shown = cards.filter(hasMap);
+  document.querySelectorAll('.stack .map').forEach((box, i) => {
+    const it = shown[i];
+    heights[mapKind(it)] = Math.min(1000, Math.max(80, Math.round(36 * box.clientHeight / box.clientWidth) * 10));
+    box.querySelector('img').src = mapOf(it);
+  });
+  // One of a new area takes a few seconds, so ask for the next few early.
+  for(const ahead of state.deck.slice(2, 6)) if(hasMap(ahead) && heights[mapKind(ahead)]) new Image().src = mapOf(ahead);
 }
 
 function answers(it){
-  const notFood = it.photo_refs.length ? '<button class="btn" data-answer="not-food">Not food</button>' : '';
+  const notFood = it.photo_refs.length ? '<button class="btn" data-answer="not-food">Not food <kbd>F</kbd></button>' : '';
   return `<div class="answer">${choosing(it)
-    ? `${notFood}<button class="btn" data-choice="none">None of these</button>`
+    ? `${notFood}<button class="btn" data-choice="none">${it.search === 2 ? 'Still no' : 'None of these'} <kbd>0</kbd></button>`
     : `<button class="btn" data-answer="no">← No</button>${notFood}
        <button class="btn primary" data-answer="yes">Yes →</button>`}</div>`;
 }
 
 function card(it, live = false){
   const refs = it.photo_refs;
-  const map = `<figure class="map"><img alt="Map of where this was" draggable="false" src="${mapOf(it)}"
+  const map = `<figure class="map"><img alt="Map of where this was" draggable="false"
     onerror="this.parentNode.remove()"><figcaption>© OpenStreetMap, Overture</figcaption></figure>`;
   const photo = `<div class="photo" data-at="0">
-    ${refs.length ? `<img alt="" draggable="false" src="${photoUrl(refs[0])}">` : map}
-    ${refs.length > 1 ? `<div class="bars">${refs.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
+    ${refs.length ? `<img alt="Your photo" draggable="false" src="${photoUrl(refs[0], 'medium')}">` : map}
+    ${refs.length > 1 ? `<div class="thumbs">${refs.map((ref, i) => `<img alt="" draggable="false" loading="lazy" data-photo="${i}" class="${i ? '' : 'on'}" src="${photoUrl(ref)}">`).join('')}</div>` : ''}
     <span class="stamp yes">Yes</span><span class="stamp no">No</span></div>`;
-  if(choosing(it)) return `<article class="card choosing">${photo}
-    <div class="text"><h2>Which one was it?</h2><p class="muted">${facts(it.visit_date)}</p></div>${refs.length ? map : ''}
+  const more = it.visits.length - 1;
+  const day = `<p class="muted">${facts(it.visit_date)}${more > 0 ? ` and ${more} more visit${more > 1 ? 's' : ''}` : ''}</p>`;
+  const split = refs.length > 1 ? `<p>${it.mixed ? 'From two places? ' : ''}<button class="link" data-do="split">Split photos</button></p>` : '';
+  if(choosing(it)) return `<article class="card choosing">${photo}<div class="side">
+    <div class="text"><h2>${it.search === 1 ? 'Saved around then?' : 'Which one was it?'}</h2>
+      ${it.search === 2 ? '<p>A wider search this time.</p>' : ''}${day}${split}</div>${refs.length && hasMap(it) ? map : ''}
     <div class="choices">${it.candidates.map((c, i) =>
       `<div class="choice"><button class="btn" data-choice="${i}">${i + 1}. ${esc(c.name)}${c.why ? `<small>${esc(c.why)}</small>` : ''}</button>
-        <a href="${esc(c.maps)}" target="_blank" rel="noreferrer">Photos</a></div>`).join('')}</div></article>`;
-  return `<article class="card ${live ? 'live' : ''}">${photo}
+        <a href="${esc(c.maps)}" target="_blank" rel="noreferrer">Photos</a></div>`).join('')}</div></div></article>`;
+  return `<article class="card ${live ? 'live' : ''}">${photo}<div class="side">
     <div class="text"><h2>${esc(it.name)}?</h2>${it.why ? `<p>${esc(it.why)}</p>` : ''}
     ${it.note ? `<p>${esc(it.note)}</p>` : ''}
-    <p class="muted">${facts(it.visit_date)}</p>
-    <a href="${esc(it.maps)}" target="_blank" rel="noreferrer" draggable="false">See photos of it on Google Maps</a></div>${refs.length ? map : ''}</article>`;
+    ${day}${split}
+    <a href="${esc(it.maps)}" target="_blank" rel="noreferrer" draggable="false">See photos of it on Google Maps</a></div>${refs.length ? map : ''}</div></article>`;
 }
 
 function emptyDeck(){
@@ -90,7 +114,8 @@ export function answer(yes){
     toast({text:`Not ${it.name}.`, undo:{ask:it.key}});
     return draw();
   }
-  leave(-1, () => dismiss(it, `Not ${it.name}. Won't ask about these photos again.`));
+  if(it.photo_refs.length){ settle(); return none(it); }
+  leave(-1, () => dismiss(it, `Not ${it.name}. Won't ask about that day again.`));
 }
 export function notFood(){
   const it = state.deck[0];
@@ -98,7 +123,8 @@ export function notFood(){
   const text = "Not food. Won't ask about these photos again.";
   if(it.visit_refs.length > 1){  // only the visit on screen; the Mac sends back the others
     const shown = document.querySelector('.stack .card:last-child .photo').dataset.at;
-    const body = {visit_refs:[it.photo_visits[shown]], bucket:'been', name:'Not food'};
+    const {ref} = it.visits.find(v => v.photos.includes(it.photo_refs[shown]));
+    const body = {visit_refs:[ref], bucket:'been', name:'Not food'};
     return act('/api/skip', body, {text, undo:{path:'/api/undo', body}});
   }
   if(choosing(it)) return dismiss(it, text, 'Not food');
@@ -123,9 +149,34 @@ function done(it){
   state.deck = state.deck.filter(other => other !== it);
   draw();
 }
+/* None of these: next come the places saved around then, after that a wider search
+   once the other cards are done, and then it's up to the user. */
+const NEXT = {
+  1: "None of those. Here's what you'd saved around then.",
+  2: 'Set aside. It comes back last, with a wider search.',
+  0: "Moved to Couldn't place, under Rank.",
+};
+async function none(it){
+  if(sending) return;
+  const {photo_refs, search} = it;
+  const not_places = [it.place_id, ...it.candidates.map(c => c.place_id)].filter(Boolean);
+  sending = true;
+  const button = document.querySelector('.answer [data-choice=none], .answer [data-answer=no]');
+  button.textContent = 'Looking…';  // a new area can take a few seconds
+  await act('/api/none', {photo_refs, not_places, search}, next => {
+    if(next.search !== 1) state.keep = null;
+    return {text:NEXT[next.search], undo:{path:'/api/unsplit', body:{photo_refs}}};
+  });
+  sending = false;
+  if(button.isConnected) drawDeck(true);  // it didn't get through
+}
+export function pressNumber(n){  // the numbers on the list and the map; 0 is none of them
+  const it = state.deck[0];
+  if(it && !deckBusy() && choosing(it) && n <= it.candidates.length) choose(n ? n - 1 : 'none');
+}
 function choose(which){
   const it = state.deck[0];
-  if(which === 'none') return dismiss(it, "Won't ask about these photos again.");
+  if(which === 'none') return it.photo_refs.length ? none(it) : dismiss(it, "Won't ask about that day again.");
   const place = it.candidates[which];
   if(place.ranked) return dismiss(it, `${place.name} is already ranked.`);
   confirm(it, place);
@@ -148,7 +199,7 @@ function leave(direction, then){
 const deck = $('check');
 deck.addEventListener('pointerdown', e => {
   const el = e.target.closest('.card.live');
-  if(!el || e.button || flying) return;
+  if(!el || e.button || flying || e.target.closest('.thumbs')) return;
   drag = {id:e.pointerId, x:e.clientX, y:e.clientY, t:e.timeStamp, dx:0, moved:false};
   el.classList.remove('moving');
 });
@@ -163,29 +214,41 @@ deck.addEventListener('pointerup', e => {
   if(e.pointerId !== drag?.id) return;
   const {dx, t, moved} = drag;
   drag = null;
-  if(!moved) return nextPhoto(e);
+  if(!moved) return;
+  dragged = e.timeStamp;
   const flick = Math.abs(dx) > 30 && Math.abs(dx) / (e.timeStamp - t) > FLICK;
   if(Math.abs(dx) > SWIPE || flick) answer(dx > 0);
   else settle();
 });
 deck.addEventListener('pointercancel', () => { if(drag){ drag = null; settle(); } });
 
-function nextPhoto(e){  // tap the right or left half of the photo
-  const box = e.target.closest('.photo');
-  const refs = state.deck[0]?.photo_refs || [];
-  if(!box || refs.length < 2) return;
-  const {left, width} = box.getBoundingClientRect();
-  const step = e.clientX > left + width / 2 ? 1 : -1;
-  const at = Math.min(refs.length - 1, Math.max(0, Number(box.dataset.at) + step));
+function showPhoto(at){
+  const box = document.querySelector('.stack .card:last-child .photo');
   box.dataset.at = at;
-  box.querySelector('img').src = photoUrl(refs[at]);
-  box.querySelectorAll('.bars i').forEach((bar, i) => bar.classList.toggle('on', i === at));
+  box.querySelector('img').src = photoUrl(state.deck[0].photo_refs[at], 'medium');
+  box.querySelectorAll('.thumbs img').forEach((img, i) => {
+    img.classList.toggle('on', i === at);
+    if(i === at) img.scrollIntoView({block:'nearest', inline:'nearest'});
+  });
 }
+export function split(){
+  const it = state.deck[0];
+  if(it && !deckBusy() && it.photo_refs.length > 1) startSplit(it, choosing(it) ? null : it);
+}
+deck.addEventListener('pointerover', e => {  // pointing at a small photo is enough
+  if(e.target.dataset.photo && !drag && e.target.closest('.card:last-child')) showPhoto(Number(e.target.dataset.photo));
+});
 
 deck.addEventListener('click', e => {
+  const photo = e.target.closest('.card:last-child .photo');
+  if(photo && e.target.matches('img') && !e.target.closest('.map')){  // the whole picture
+    if(e.timeStamp - dragged > 100) view(state.deck[0].photo_refs, Number(e.target.dataset.photo ?? photo.dataset.at), showPhoto);
+    return;
+  }
   const b = e.target.closest('button');
   if(!b) return;
-  if(b.dataset.answer === 'not-food') notFood();
+  if(b.dataset.do === 'split') split();
+  else if(b.dataset.answer === 'not-food') notFood();
   else if(b.dataset.answer) answer(b.dataset.answer === 'yes');
   else if(b.dataset.choice) choose(b.dataset.choice);
   else if(b.dataset.try){

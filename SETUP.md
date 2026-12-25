@@ -159,14 +159,25 @@ or type in the printed address, like `http://192.168.1.42:8000/?t=AbC123`.
 The `?t=` token is required: it's what stops anyone else on a coffee-shop
 network from browsing your photos and location history. It changes every run.
 
-**Check** shows one visit at a time:
+**Check** shows one restaurant at a time, with all your photos of it. It's laid out
+for a laptop; on a phone, scroll the card.
 
 - **Yes** (swipe right, or →) sends the place to Rank.
-- **No** (swipe left, or ←) asks which nearby place it was. "None of these" drops
-  the photos; the place can still be suggested for another visit.
+- **No** (swipe left, or ←) asks which nearby place it was. Click it, or press its
+  number.
+- **None of these** (or `0`) looks further each time:
+  1. Places you saved on Beli in the two weeks before and after, wherever they are.
+  2. Then the card goes to the end. When it comes up again, it lists places within
+     0.3 miles and what you saved within three months.
+  3. **Still no** moves the photos to **Couldn't place**, under Rank. There you can
+     search for the restaurant by name, put the photos back in Check, or drop them.
+- **Split photos** (or `s`) if they're from two places: click the ones that are from
+  somewhere else, or a date for that whole visit. They get their own card, which
+  comes next. The card says "From two places?" where that looks likely.
+- Click a photo to see all of it, full size. ← and → go through the rest; click it
+  or press Esc to close. Pointing at a small photo shows it on the card.
 - **Not food** (or `f`) drops the photos without asking which place it was. If the
   card covers several visits, only the visit on screen is dropped.
-- Tap the right or left side of the photo to see the others from that visit.
 - On the map, the blue dot is where the photos were taken and the pin is the
   restaurant. A pale circle means the position is from your Timeline, so it's rough.
 - **See photos of it on Google Maps** opens the restaurant's page there.
@@ -183,7 +194,7 @@ network from browsing your photos and location history. It changes every run.
 - **Done**, at the bottom, keeps every place that has left the list and what you
   wrote about it. **Put back** returns one to the list.
 
-**Undo** at the bottom (or `z`) takes back the last thing you did.
+**Undo** (or `z`) takes back the last thing you did.
 
 ---
 

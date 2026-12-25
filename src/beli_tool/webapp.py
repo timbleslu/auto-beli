@@ -5,14 +5,16 @@ import logging
 import threading
 from datetime import date
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlencode
 
 import segno
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from beli_tool import __version__
+from beli_tool.clustering import haversine_m
 from beli_tool.ledger import Ledger
 from beli_tool.models import MatchedPlace, PlaceCandidate
 from beli_tool.pipeline import Queue, merge_visits, visit_id
@@ -44,6 +46,17 @@ class ConfirmReq(BaseModel):
     visit_date: date | None = None
     photo_refs: list[str] = []
     visit_refs: list[str] = []
+
+
+class SplitReq(BaseModel):
+    """Photos to move to a card of their own, and the places they aren't from."""
+
+    photo_refs: list[str] = Field(min_length=1)
+    not_places: list[str] = []
+
+
+class NoneReq(SplitReq):
+    search: int = 0  # the one that had only wrong places
 
 
 class ReviewReq(BaseModel):
@@ -91,16 +104,39 @@ def _serialize(m: MatchedPlace) -> dict:
         "lat": m.match.lat if m.match else None,
         "lon": m.match.lon if m.match else None,
         "visit_refs": m.visit_refs,
-        "photo_visits": m.photo_visits,
+        "visits": [
+            {"ref": v.raw.photo_ref, "photos": v.raw.photo_refs,
+             "date": v.raw.visit_date.isoformat() if v.raw.visit_date else None}
+            for v in m.visits
+        ],
+        "mixed": m.mixed,
         "note": m.raw.note,
         "maps": _google_maps(m.match) if m.match else None,
-        "candidates": [
-            {"place_id": c.place_id, "name": c.name, "address": c.address, "why": c.why,
-             "link": c.link, "ranked": c.ranked, "lat": c.lat, "lon": c.lon,
-             "maps": _google_maps(c)}
-            for c in m.candidates
-        ],
+        "search": m.raw.search,
+        "candidates": [_option(c) for c in m.candidates],
     }
+
+
+def _option(c: PlaceCandidate) -> dict:
+    return {
+        "place_id": c.place_id, "name": c.name, "address": c.address, "why": c.why,
+        "link": c.link, "ranked": c.ranked, "lat": c.lat, "lon": c.lon, "maps": _google_maps(c),
+    }
+
+
+def _unplaced(queue: Queue, handled: set[str]) -> list[dict]:
+    out = []
+    for visits in queue.unplaced:
+        visits = [v for v in visits if visit_id(v.photo_ref) not in handled]
+        if visits:
+            latest = max(visits, key=lambda v: v.visit_date or date.min)
+            out.append({
+                "photo_refs": [ref for v in visits for ref in v.photo_refs],
+                "visit_refs": [v.photo_ref for v in visits],
+                "visit_date": latest.visit_date.isoformat() if latest.visit_date else None,
+                "lat": latest.lat, "lon": latest.lon,
+            })
+    return out
 
 
 def _lookup(queue: Queue, ledger: Ledger, place_id: str) -> tuple[str, date | None]:
@@ -125,15 +161,30 @@ def _lookup(queue: Queue, ledger: Ledger, place_id: str) -> tuple[str, date | No
 
 
 _DECK = 50
+_MAP_REACH_M = 1000  # a save in another city would shrink the map to nothing
 
 
-def _visible(items: list[MatchedPlace], handled: set[str]) -> list[MatchedPlace]:
+def _visible(
+    items: list[MatchedPlace], handled: set[str], waiting: set[str] = frozenset()
+) -> list[MatchedPlace]:
+    """The cards still to answer, given what's handled and what's waiting to be ranked."""
     out = []
     for m in items:
         if m.match and m.match.place_id in handled:
             continue
-        if m.status == "ambiguous" and any(c.place_id in handled for c in m.candidates):
-            continue
+        if m.raw.search:
+            # Asked for, so it's all offered, also what these photos would only add to.
+            m = m.model_copy(update={"candidates": [
+                c.model_copy(update={"ranked": True, "why": "Already done"})
+                if c.place_id in handled and c.place_id not in waiting else c
+                for c in m.candidates
+            ]})
+        elif m.status == "ambiguous" and any(c.place_id in handled for c in m.candidates):
+            # Probably that place again, unless the user said it's somewhere else.
+            left = [c for c in m.candidates if c.place_id not in handled]
+            if not (m.raw.split and left):
+                continue
+            m = m.model_copy(update={"candidates": left})
         if any(visit_id(ref) in handled for ref in m.visit_refs):
             # "Not food" can settle one of several visits: ask about the others.
             left = [v for v in m.visits if visit_id(v.raw.photo_ref) not in handled]
@@ -154,7 +205,7 @@ def create_app(
     phone_url=None,
     street_map=None,
 ) -> FastAPI:
-    """photo_resolver: optional callable (uuid -> filesystem path | None) used to
+    """photo_resolver: optional callable (uuid, size -> filesystem path | None) used to
     serve a card's photo thumbnail at /api/photo/{uuid}.
 
     token: if set, every route requires it. Supplied as ``?t=<token>`` (in the
@@ -177,6 +228,7 @@ def create_app(
     # through this holder rather than closing over the original object.
     state = {"queue": queue}
     rescan_lock = threading.Lock()
+    deal_lock = threading.Lock()
 
     def guard(request: Request) -> None:
         if token is None:
@@ -209,14 +261,14 @@ def create_app(
         return Response(svg.getvalue(), media_type="image/svg+xml")
 
     @app.get("/api/photo/{uuid}")
-    def photo(uuid: str, _=Depends(guard)):
-        path = photo_resolver(uuid) if photo_resolver else None
+    def photo(uuid: str, size: Literal["small", "medium", "full"] = "small", _=Depends(guard)):
+        path = photo_resolver(uuid, size) if photo_resolver else None
         if not path:
             return Response(status_code=404)
         return FileResponse(path)
 
     @app.get("/api/map")
-    def visit_map(ref: str, choices: bool = False, tall: bool = False, _=Depends(guard)):
+    def visit_map(ref: str, choices: bool = False, height: int = Query(150, ge=80, le=1000), _=Depends(guard)):
         """Where a visit was, with its match, or with every option numbered."""
         m = next((m for m in _visible(state["queue"].been, ledger.handled_ids("been")) if ref in m.visit_refs), None)
         if street_map is None or m is None:
@@ -224,16 +276,18 @@ def create_app(
         places = m.candidates if choices or not m.match else [m.match]
         pins = [
             (c.lat, c.lon, str(i) if places is m.candidates else c.name)
-            for i, c in enumerate(places, 1) if c.lat is not None
+            for i, c in enumerate(places, 1)
+            if c.lat is not None and haversine_m(m.raw.lat, m.raw.lon, c.lat, c.lon) <= _MAP_REACH_M
         ]
-        svg = street_map.svg((m.raw.lat, m.raw.lon), pins, m.raw.rough, tall)
+        svg = street_map.svg((m.raw.lat, m.raw.lon), pins, m.raw.rough, height)
         # The same card always gets the same map until the next scan.
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "max-age=600"})
 
     @app.get("/api/queue")
     def get_queue(_=Depends(guard)) -> dict:
         q = state["queue"]
-        been = _visible(q.been, ledger.handled_ids("been"))
+        handled, to_rank = ledger.handled_ids("been"), ledger.to_rank()
+        been = _visible(q.been, handled, {p["place_id"] for p in to_rank})
         return {
             "version": __version__,
             "can_rescan": rebuild is not None,
@@ -242,7 +296,8 @@ def create_app(
             "want_to_try": [_serialize(m) for m in _visible(q.want_to_try, ledger.handled_ids())],
             "been": [_serialize(m) for m in been[:_DECK]],  # polled every few seconds, so keep it light
             "to_check": len(been),
-            "to_rank": ledger.to_rank(),
+            "to_rank": to_rank,
+            "unplaced": _unplaced(q, handled),
             "done": len(ledger.done()),
             "review": [_serialize(m) for m in q.review],
             "left_out": q.left_out,
@@ -264,7 +319,10 @@ def create_app(
             raise HTTPException(status_code=409, detail="a rescan is already running")
         try:
             log.info("rescan requested")
-            state["queue"] = rebuild()
+            fresh = rebuild()
+            with deal_lock:
+                fresh.deal()  # in case photos were moved meanwhile
+                state["queue"] = fresh
         except PlacesError as e:
             log.error("rescan failed: %s", e)
             raise HTTPException(status_code=502, detail=str(e))
@@ -279,6 +337,50 @@ def create_app(
             ledger.mark_dismissed(visit_id(ref), req.name, "been")
         log.info("confirmed: %s id=%s", req.name, req.place_id)
         return {"ok": True}
+
+    def deal() -> Queue:
+        with deal_lock:
+            state["queue"].deal()
+            return state["queue"]
+
+    @app.post("/api/split")
+    def split(req: SplitReq, _=Depends(guard)) -> dict:
+        ledger.split(req.photo_refs, req.not_places)
+        deal()
+        log.info("split off %d photo(s)", len(req.photo_refs))
+        return {"ok": True}
+
+    @app.post("/api/none")
+    def none(req: NoneReq, _=Depends(guard)) -> dict:
+        """None of the places on the card: search wider. Says how wide it got, or
+        0 if there's nothing more to offer."""
+        ledger.split(req.photo_refs, req.not_places, req.search + 1)
+        ref = req.photo_refs[0]
+        search = next((m.raw.search for m in deal().been if ref in m.raw.photo_refs), 0)
+        log.info("none of %d place(s); search %d -> %d", len(req.not_places), req.search, search)
+        return {"search": search}
+
+    @app.post("/api/unsplit")
+    def unsplit(req: SplitReq, _=Depends(guard)) -> dict:
+        """Undo the latest split or none for these photos."""
+        ledger.unsplit(req.photo_refs)
+        deal()
+        return {"ok": True}
+
+    @app.post("/api/ask-again")
+    def ask_again(req: SplitReq, _=Depends(guard)) -> dict:
+        ledger.put_back(req.photo_refs)
+        deal()
+        return {"ok": True}
+
+    @app.get("/api/find")
+    def find(q: str, ref: str, _=Depends(guard)) -> list[dict]:
+        """Restaurants by name, for photos that no search placed."""
+        queue = state["queue"]
+        raw = next((v for visits in queue.unplaced for v in visits if v.photo_ref == ref), None)
+        if raw is None:
+            raise HTTPException(status_code=404, detail="those photos aren't on the list any more")
+        return [_option(c) for c in queue.find(q, raw)]
 
     @app.post("/api/review")
     def review(req: ReviewReq, _=Depends(guard)) -> dict:

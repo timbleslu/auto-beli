@@ -249,3 +249,11 @@ def test_a_type_only_the_scores_mention_may_be_refused(tmp_path):
     server.scores = [{"business_id": 7, "value": 9.0, "category": "ODD"}]
     saves, notice = _account(tmp_path, server).places()
     assert notice is None and len(saves) == 3
+
+
+def test_a_ranked_place_keeps_the_date_it_was_saved(tmp_path):
+    server = FakeBeli()
+    server.saved = [{"id": 1, "business": _place(5, "Lilia"), "start_dt": "2026-04-09T00:00:00Z"}]
+    server.ranked = [{"id": 9, "business": _place(5, "Lilia"), "category": "RES", "score": 8.1, "visit_dates": []}]
+    [save], _ = _account(tmp_path, server).places()
+    assert save.ranked and save.raw.saved_from == date(2026, 4, 9)

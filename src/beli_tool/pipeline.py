@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
+from beli_tool.clustering import haversine_m
 from beli_tool.ledger import Ledger
-from beli_tool.matcher import Save, SavedPlaces, match_maps_place, match_photo_cluster
+from beli_tool.matcher import (
+    SEARCHES, Save, SavedPlaces, decide, find_by_name, match_maps_place, match_photo_cluster,
+    match_wider,
+)
 from beli_tool.models import MatchedPlace, PlaceCandidate, RawPlace
+from beli_tool.photos_collector import visit_from
 
 # Photographed on this many different days = home or work, not a restaurant.
 _HOME_DAYS = 15
-_GALLERY_CAP = 6
 _ROUGH_REACH_M = 100.0
+_SAME_SPOT_M = 50.0  # visits this close, with the same options, share a card
+# Between two photos of one visit, this much time and distance is a change of place.
+_MOVED_MIN, _MOVED_M = 30, 40.0
 
 
 @dataclass
@@ -22,6 +30,11 @@ class Queue:
     # Visits not suggested, by reason, so nothing disappears unannounced.
     left_out: dict[str, int] = field(default_factory=dict)
     notice: str | None = None  # something the user has to know or fix
+    # Photos that no search placed, a list of visits for each card they were on.
+    unplaced: list[list[RawPlace]] = field(default_factory=list)
+    # Makes the cards again after the user moved photos, looking up only what changed.
+    deal: Callable[[], None] = lambda: None
+    find: Callable[[str, RawPlace], list[PlaceCandidate]] = lambda text, raw: []
 
 
 def visit_id(photo_ref: str) -> str:
@@ -55,38 +68,69 @@ def build_queue(
     # Every save counts as evidence, resolved or not, handled or not.
     saved = SavedPlaces([Save(m.raw, m.match) for m in wanted + q.review] + list(beli))
     handled = ledger.handled_ids("been")
+    splits = ledger.splits()
     fresh = [
-        r for r in photo_raws
+        r for whole in photo_raws for r in split_visit(whole, splits)
         if not any(visit_id(ref) in handled for ref in r.photo_refs or [r.photo_ref])
     ]
     # The cap is there to bound lookups that cost money.
     local = getattr(client, "local", False)
-    visits, q.left_out = select_visits(fresh, saved, None if local else max_visits)
-    if local:
-        client.prefetch_nearby([(r.lat, r.lon) for r in visits if not r.rough])
-        if client.problem:
+    visits, not_picked = select_visits(fresh, saved, None if local else max_visits)
+    total = len(maps_places) + len(visits)
+    matched: dict[tuple, MatchedPlace] = {}
+    searched: dict[tuple, list[MatchedPlace]] = {}
+
+    def deal() -> None:
+        nonlocal done
+        splits = ledger.splits()
+        pieces, wider = {}, defaultdict(list)
+        for whole in visits:
+            for r in split_visit(whole, splits):
+                if r.search:
+                    wider[r.split].append(r)
+                else:
+                    pieces[r.split, r.not_places, r.photo_ref, *r.photo_refs] = r
+        new = [r for key, r in pieces.items() if key not in matched]
+        if local and new:
+            client.prefetch_nearby([(r.lat, r.lon) for r in new if not r.rough])
+        been: list[MatchedPlace] = []
+        left_out = {**not_picked, "no_place": 0, "ranked": 0}
+        for key, raw in pieces.items():
+            if key not in matched:
+                matched[key] = match_photo_cluster(raw, client, saved)
+                done += 1
+                if on_progress:
+                    on_progress(min(done, total), total)
+            m = matched[key]
+            options = [m.match] if m.match else m.candidates
+            if m.status == "no_match":
+                left_out["no_place"] += 1
+            elif all(c.ranked for c in options):
+                left_out["ranked"] += 1
+            elif not (m.match and m.match.place_id in handled):
+                # An ambiguous card has no .match to dedupe on; webapp._visible
+                # filters it by candidate instead.
+                been.append(m)
+        unplaced = []
+        for label, raws in wider.items():
+            key = (label, *(r.photo_ref for r in raws))
+            if key not in searched:
+                searched[key] = match_wider(raws, client, saved)
+            been += searched[key]
+            if not searched[key]:
+                unplaced.append(raws)
+        if local and client.problem:
             q.notice = (
                 f"{client.problem}, so only your saved places are matched. "
                 "Check your internet connection, then tap Rescan."
             )
-    total = len(maps_places) + len(visits)
+        q.been = _one_card_per_place(been)
+        q.unplaced = unplaced
+        q.left_out = {why: n for why, n in left_out.items() if n}
 
-    been: list[MatchedPlace] = []
-    for raw in visits:
-        m = match_photo_cluster(raw, client, saved)
-        options = [m.match] if m.match else m.candidates
-        if m.status == "no_match":
-            q.left_out["no_place"] = q.left_out.get("no_place", 0) + 1
-        elif all(c.ranked for c in options):
-            q.left_out["ranked"] = q.left_out.get("ranked", 0) + 1
-        elif not (m.match and m.match.place_id in handled):
-            # An ambiguous card has no .match to dedupe on; webapp._visible
-            # filters it by candidate instead.
-            been.append(m)
-        done += 1
-        if on_progress:
-            on_progress(done, total)
-    q.been = _one_card_per_place(been)
+    deal()
+    q.deal = deal
+    q.find = lambda text, raw: find_by_name(text, raw, client, saved)
 
     # Already suggested, dealt with, or in Beli: not "to try".
     skip = ledger.handled_ids() | {m.match.place_id for m in q.been if m.match}
@@ -124,6 +168,9 @@ def select_visits(
     near_saved, other = [], []
     left_out = {"home": 0, "no_food": 0, "rough": 0, "older": 0}
     for r in raws:
+        if r.split:  # the user is working on it
+            near_saved.append(r)
+            continue
         if r.rough:
             # You were somewhere around here: only worth asking about a place you
             # saved around then.
@@ -165,46 +212,127 @@ def _block(r: RawPlace) -> tuple[float, float]:
     return round(r.lat, 3), round(r.lon, 3)  # roughly a 100 m square
 
 
+def split_visit(raw: RawPlace, splits: dict) -> list[RawPlace]:
+    """A visit, divided the way the user split its photos."""
+    parts = defaultdict(list)
+    for p in raw.points:
+        parts[splits.get(p.id, (None, frozenset(), 0))].append(p)
+    if not parts or set(parts) == {(raw.split, raw.not_places, raw.search)}:
+        return [raw]
+    return [
+        visit_from(points).model_copy(update={"split": label, "not_places": not_places, "search": search})
+        for (label, not_places, search), points in parts.items()
+    ]
+
+
 def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
     """Merge repeat visits, then put the best-evidenced suggestions on top."""
-    groups: dict[object, list[MatchedPlace]] = defaultdict(list)
-    for m in items:
-        key = m.match.place_id if m.match else frozenset(c.place_id for c in m.candidates)
-        groups[key].append(m)
-
-    cards = [merge_visits(group) for group in groups.values()]
-    # Saved places by strength of evidence, then newest first. Where a ranked
-    # place is among the options it's probably that one, so nothing's left to do.
-    # Visits known only from the Timeline come after all of those.
+    cards = [merge_visits(group) for group in _by_place(items)]
+    # What was just split off or searched again, then saved places by strength of
+    # evidence, then newest first. Where a ranked place is among the options it's probably that
+    # one, so nothing's left to do. Visits known only from the Timeline come
+    # after all of those, and the widest searches last.
     cards.sort(
         key=lambda m: (
-            not m.raw.rough, _strength(m), not any(c.ranked for c in m.candidates), m.raw.visit_date or date.min
+            m.raw.search < max(SEARCHES), bool(m.raw.split), not m.raw.rough, _strength(m),
+            not any(c.ranked for c in m.candidates), m.raw.visit_date or date.min,
         ),
         reverse=True,
     )
     return cards
 
 
+def _by_place(items: list[MatchedPlace]) -> list[list[MatchedPlace]]:
+    """Which visits share a card. An unclear one joins the likeliest place it could
+    be that another visit is clearly at; the user can split it off again."""
+    places: dict[object, list[MatchedPlace]] = defaultdict(list)
+    unclear = []
+    for m in items:
+        if m.raw.split:
+            places["split", m.raw.split].append(m)
+        elif m.match:
+            places[m.match.place_id].append(m)
+        else:
+            unclear.append(m)
+    spots: list[list[MatchedPlace]] = []
+    for m in sorted(unclear, key=_strength, reverse=True):
+        home = next((
+            places[c.place_id] for c in m.candidates
+            if c.place_id in places and any(_apart(m, v) <= _SAME_SPOT_M for v in places[c.place_id])
+        ), None)
+        if home is None:
+            home = next((g for g in spots if _same_spot(m, g[0])), None)
+        if home is None:
+            home = []
+            spots.append(home)
+        home.append(m)
+    return list(places.values()) + spots
+
+
+def _apart(a: MatchedPlace, b: MatchedPlace) -> float:
+    return haversine_m(a.raw.lat, a.raw.lon, b.raw.lat, b.raw.lon)
+
+
+def _same_spot(a: MatchedPlace, b: MatchedPlace) -> bool:
+    if abs(a.raw.lat - b.raw.lat) > 0.001:  # a quick no for nearly all pairs
+        return False
+    if _apart(a, b) > _SAME_SPOT_M:
+        return False
+    ours, theirs = ({c.place_id for c in m.candidates} for m in (a, b))
+    return 2 * len(ours & theirs) >= min(len(ours), len(theirs))
+
+
 def merge_visits(group: list[MatchedPlace]) -> MatchedPlace:
-    """One card for visits that matched the same place."""
+    """One card for these visits, at the place they fit best on average."""
+    scores: dict[str, float] = defaultdict(float)
+    found: dict[str, PlaceCandidate] = {}
+    for m in group:
+        for c in [m.match, *m.candidates] if m.match else m.candidates:
+            scores[c.place_id] += c.score / len(group)
+            if c.place_id not in found or c.score > found[c.place_id].score:
+                found[c.place_id] = c
+    search = group[0].raw.search
+    if search:  # a list to pick from, however far ahead the first one is
+        options = sorted(found.values(), key=lambda c: -scores[c.place_id])
+        verdict = {"status": "ambiguous", "match": None, "candidates": options[: SEARCHES[search][-1]]}
+    else:
+        verdict = decide(list(found.values()), scores)
+
+    # The card's date, map and reason come from the visit that fits best.
+    place = verdict["match"]
     group = sorted(group, key=lambda m: m.raw.visit_date or date.min, reverse=True)
-    best = max(group, key=lambda m: (not m.raw.rough, _strength(m)))
-    in_order = [best] + [m for m in group if m is not best]
-    photos = [(ref, m.raw.photo_ref) for m in in_order for ref in m.raw.photo_refs]
+    best = max(group, key=lambda m: (
+        not m.raw.rough,
+        place is None or place.place_id in {c.place_id for c in [m.match, *m.candidates] if c},
+        _strength(m),
+    ))
+    group = [best] + [m for m in group if m is not best]
+    refs = [ref for m in group for ref in m.raw.photo_refs]
     raw = best.raw.model_copy(
         update={
-            "photo_refs": [ref for ref, _ in photos[:_GALLERY_CAP]],
-            "photo_ref": photos[0][0] if photos else best.raw.photo_ref,
+            "photo_refs": refs,
+            "photo_ref": refs[0] if refs else best.raw.photo_ref,
             "photo_count": sum(m.raw.photo_count for m in group),
         }
     )
     return best.model_copy(
         update={
+            **verdict,
             "raw": raw,
-            "visit_refs": [m.raw.photo_ref for m in in_order if m.raw.photo_ref],
-            "photo_visits": [visit for _, visit in photos[:_GALLERY_CAP]],
+            "visit_refs": [m.raw.photo_ref for m in group if m.raw.photo_ref],
             "visits": group,
+            "mixed": any(_moved(m.raw) for m in group)
+            or (len(group) > 1 and any(m.status == "ambiguous" for m in group)),
         }
+    )
+
+
+def _moved(raw: RawPlace) -> bool:
+    """Did the photos of one visit move on, like to dessert next door?"""
+    return any(
+        (b.taken - a.taken).total_seconds() >= _MOVED_MIN * 60
+        and haversine_m(a.lat, a.lon, b.lat, b.lon) >= _MOVED_M
+        for a, b in zip(raw.points, raw.points[1:]) if not (a.rough or b.rough)
     )
 
 

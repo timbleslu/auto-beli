@@ -18,6 +18,12 @@ class RawPlace(BaseModel):
     photo_count: int = 0
     # Did Photos label any picture as food? None = no labels to go on.
     food: bool | None = None
+    # The photos themselves (clustering.PhotoPoint), so that a visit can be split.
+    points: list = Field(default_factory=list, exclude=True)
+    split: str | None = None  # set when the user put these photos on their own card
+    not_places: frozenset[str] = frozenset()  # places the user said these aren't from
+    # How far to look: 0 nearby, then what "None of these" asks for (see matcher.SEARCHES).
+    search: int = 0
     rough: bool = False  # the position is only good to about a block
     note: str | None = None  # shown on the card
     source_list: str | None = None
@@ -55,6 +61,5 @@ class MatchedPlace(BaseModel):
     # One photo per visit merged into this card, identifying the visits. The first
     # is the one the match and the map come from.
     visit_refs: list[str] = Field(default_factory=list)
-    # Which of those visits each of raw.photo_refs is from.
-    photo_visits: list[str] = Field(default_factory=list)
-    visits: list[MatchedPlace] = Field(default_factory=list, exclude=True)  # before merging
+    visits: list[MatchedPlace] = Field(default_factory=list)  # the same visits, before merging
+    mixed: bool = False  # the photos could be from more than one place

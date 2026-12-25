@@ -44,7 +44,7 @@ def test_photo_endpoint_serves_image(tmp_path):
     img = tmp_path / "uuid-b1.png"
     img.write_bytes(_PNG_1x1)
     client = TestClient(create_app(_queue(), Ledger(":memory:"),
-                                   photo_resolver=lambda u: str(img) if u == "uuid-b1" else None))
+                                   photo_resolver=lambda u, size: str(img) if (u, size) == ("uuid-b1", "small") else None))
     r = client.get("/api/photo/uuid-b1")
     assert r.status_code == 200
     assert "image/png" in r.headers["content-type"]
@@ -52,7 +52,7 @@ def test_photo_endpoint_serves_image(tmp_path):
 
 
 def test_photo_endpoint_404_when_unknown():
-    client = TestClient(create_app(_queue(), Ledger(":memory:"), photo_resolver=lambda u: None))
+    client = TestClient(create_app(_queue(), Ledger(":memory:"), photo_resolver=lambda u, size: None))
     assert client.get("/api/photo/nope").status_code == 404
 
 
@@ -347,8 +347,8 @@ def test_a_long_deck_is_sent_a_few_cards_at_a_time():
 
 def test_map_shows_the_match_or_every_option_numbered():
     class Map:
-        def svg(self, visit, pins, rough, tall):
-            return f"<svg>{visit} {[p[2] for p in pins]} {tall}</svg>"
+        def svg(self, visit, pins, rough, height):
+            return f"<svg>{visit} {[p[2] for p in pins]} {height}</svg>"
 
     q = _queue()
     q.been[0].match.lat, q.been[0].match.lon = 40.7, -73.9
@@ -358,8 +358,9 @@ def test_map_shows_the_match_or_every_option_numbered():
     q.been[0].visit_refs = ["uuid-b1"]
     client = TestClient(create_app(q, Ledger(":memory:"), street_map=Map()))
     r = client.get("/api/map?ref=uuid-b1")
-    assert r.headers["content-type"].startswith("image/svg+xml") and r.text == "<svg>(40.7, -73.9) ['Lilia'] False</svg>"
-    assert "['1', '2'] True" in client.get("/api/map?ref=uuid-b1&choices=1&tall=1").text
+    assert r.headers["content-type"].startswith("image/svg+xml") and r.text == "<svg>(40.7, -73.9) ['Lilia'] 150</svg>"
+    assert "['1', '2'] 400" in client.get("/api/map?ref=uuid-b1&choices=1&height=400").text
+    assert client.get("/api/map?ref=uuid-b1&height=99999").status_code == 422
     assert client.get("/api/map?ref=nope").status_code == 404
     assert TestClient(create_app(q, Ledger(":memory:"))).get("/api/map?ref=uuid-b1").status_code == 404
 
@@ -390,7 +391,8 @@ def test_not_food_settles_one_visit_and_keeps_asking_about_the_others():
 
     (card,) = cards()
     assert card["photo_refs"] == ["b", "b-2", "a", "a-2"]
-    assert card["photo_visits"] == ["b", "b", "a", "a"]
+    assert [(v["ref"], v["date"], v["photos"]) for v in card["visits"]] == [
+        ("b", "2026-04-09", ["b", "b-2"]), ("a", "2026-04-01", ["a", "a-2"])]
 
     body = {"visit_refs": ["b"], "bucket": "been", "name": "Not food"}
     client.post("/api/skip", json=body)
