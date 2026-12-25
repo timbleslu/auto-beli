@@ -27,7 +27,9 @@ class FakeBeli:
     def __init__(self):
         self.requests = []
         self.down = False
-        self.counts = {"BOOKMARKED": 2, "RANK": 1}
+        self.counts = {"BOOKMARKED": 3, "RANK": 1}
+        self.scores = []
+        self.other = {}  # (path, category) -> rows, for types other than RES
         self.saved = [
             {"id": 1, "business": _place(1, "Lilia", quick_link="https://beli.app.link/lilia"),
              "start_dt": "2026-04-09T18:30:00Z"},
@@ -49,16 +51,23 @@ class FakeBeli:
                 return httpx.Response(401, json={"detail": "No active account found"})
             return httpx.Response(200, json={"access": _jwt(), "refresh": _jwt(7 * 86400)})
         if path == "/api/get-bookmark/":
-            rows = self.saved if request.url.params["category"] == "RES" else []
+            rows = self._rows(path, request, self.saved)
             return httpx.Response(200, json={"Restaurants": rows})
         if path == "/api/get-ranking/":
-            rows = self.ranked if request.url.params["category"] == "RES" else []
+            rows = self._rows(path, request, self.ranked)
             return httpx.Response(200, json={"results": rows})
+        if path.startswith("/api/user-scores/"):
+            return httpx.Response(200, json=self.scores)
         if path.startswith("/api/user-field-count/"):
             return httpx.Response(200, json=self.counts[path.split("/")[-2]])
         if "categories" in request.url.query.decode() or "setting" in path:
             return httpx.Response(200, json={"categories": [{"code": "RES"}, {"code": "BAR"}]})
         return httpx.Response(404)
+
+
+    def _rows(self, path, request, restaurants):
+        code = request.url.params["category"]
+        return restaurants if code == "RES" else self.other.get((path, code), [])
 
 
 def _account(tmp_path, server, password="right"):
@@ -147,9 +156,9 @@ def test_report_counts_dates_and_flags_a_short_list(tmp_path):
     server = FakeBeli()
     server.counts["BOOKMARKED"] = 40
     text = _account(tmp_path, server).report()
-    assert "2 saved places and 1 ranked places." in text
+    assert "1 ranked places, and 2 saved but not ranked yet." in text
     assert "2 saves have a date: 2026-04-09 to 2026-05-01, on 2 different days." in text
-    assert "Beli counts 40 saved places" in text
+    assert "Beli counts 40 saved places but sent 3 (RES 3)." in text
     assert "Lilia" not in text  # counts only, so it's safe to share
 
 
@@ -169,3 +178,51 @@ def test_sign_in_asks_again_after_a_wrong_password(tmp_path, monkeypatch, capsys
     out = capsys.readouterr().out
     assert "No active account found" in out and "wrong" not in out
     assert account.connected
+
+
+def test_a_place_on_two_lists_is_not_reported_missing(tmp_path):
+    # Beli's totals count entries: Rezdora is saved and ranked, and ranked twice.
+    server = FakeBeli()
+    server.counts = {"BOOKMARKED": 3, "RANK": 2}
+    server.other["/api/get-ranking/", "BAR"] = [
+        {"id": 10, "business": _place(3, "Rezdora"), "category": "BAR", "visit_dates": []}
+    ]
+    account = _account(tmp_path, server)
+    assert "Beli counts" not in account.report()
+    assert account.missing == []
+
+
+def test_reads_types_the_settings_leave_out(tmp_path):
+    server = FakeBeli()  # settings list RES and BAR only
+    server.scores = [{"business_id": 7, "value": 9.0, "category": "XYZ"}]
+    server.other["/api/get-ranking/", "XYZ"] = [
+        {"id": 11, "business": _place(7, "Odd One"), "category": "XYZ", "visit_dates": []}
+    ]
+    server.other["/api/get-bookmark/", "COF"] = [{"id": 12, "business": _place(8, "Sey Coffee")}]
+    saves, _ = _account(tmp_path, server).places()
+    ranked = {s.raw.name: s.ranked for s in saves}
+    assert ranked["Odd One"] is True and ranked["Sey Coffee"] is False
+
+
+def test_a_type_beli_rejects_does_not_break_the_read(tmp_path):
+    class Picky(FakeBeli):
+        def _rows(self, path, request, restaurants):
+            if request.url.params["category"] not in ("RES", "BAR"):
+                raise KeyError
+            return super()._rows(path, request, restaurants)
+
+        def __call__(self, request):
+            try:
+                return super().__call__(request)
+            except KeyError:
+                return httpx.Response(400, json={"detail": "bad category"})
+
+    saves, notice = _account(tmp_path, Picky()).places()
+    assert notice is None and len(saves) == 3
+
+
+def test_login_does_not_ask_again_while_signed_in(tmp_path, monkeypatch, capsys):
+    account = _account(tmp_path, FakeBeli())
+    monkeypatch.setattr("builtins.input", lambda _: (_ for _ in ()).throw(AssertionError("asked")))
+    cli.login(account)
+    assert "1 ranked places" in capsys.readouterr().out

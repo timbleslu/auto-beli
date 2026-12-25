@@ -9,11 +9,12 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections import Counter
 from datetime import date, datetime, time
 from pathlib import Path
 
 import httpx
-from beli import AuthenticationError, Beli, BeliError
+from beli import APIError, AuthenticationError, Beli, BeliError
 from beli.models import Business
 from pydantic import TypeAdapter
 
@@ -26,6 +27,8 @@ log = logging.getLogger(__name__)
 FAILURES = (BeliError, httpx.HTTPError, ValueError, LookupError)
 _LOGIN_HINT = "On your Mac, run: beli-tool login"
 _SAVES = TypeAdapter(list[Save])
+# Asked for even if the account's settings don't list them.
+_CATEGORIES = ("RES", "BAR", "DES", "BAK", "COF")
 
 
 class BeliAccount:
@@ -33,6 +36,7 @@ class BeliAccount:
         self._session = Path(folder) / "beli-session.json"
         self._cache = Path(folder) / "beli-places.json"
         self._options = client_options
+        self.missing: list[str] = []  # what Beli counts but didn't send, after a read
 
     @property
     def connected(self) -> bool:
@@ -57,8 +61,7 @@ class BeliAccount:
         if not self._session.exists():
             return [], f"Not connected to Beli, so your saved places aren't used. {_LOGIN_HINT}"
         try:
-            with self._client() as beli:
-                saves = _read(beli)
+            return self._sync(), None
         except FAILURES as e:
             log.error("beli: %s: %s", type(e).__name__, e)
             if isinstance(e, AuthenticationError):
@@ -68,22 +71,30 @@ class BeliAccount:
             saves, day = self._last_read()
             using = f"this uses your lists from {day}" if day else "your saved places aren't used"
             return saves, f"{problem}, so {using}.{fix}"
+
+    def _sync(self) -> list[Save]:
+        with self._client() as beli:
+            saves, sent = _read(beli)
+            totals = {"saved": _count(beli, "BOOKMARKED"), "ranked": _count(beli, "RANK")}
+        self.missing = []
+        for kind, total in totals.items():
+            got = Counter(sent[kind].values())
+            if total and total > got.total():
+                by_type = ", ".join(f"{code} {n}" for code, n in got.most_common())
+                self.missing.append(
+                    f"Beli counts {total} {kind} places but sent {got.total()} ({by_type})."
+                )
+        for line in self.missing:
+            log.warning("beli: %s", line)
         self._remember(saves)
-        return saves, None
+        return saves
 
     def report(self) -> str:
         """What Beli gave us, in counts only. The API is undocumented, so this is
         how to tell whether save dates and full lists really come through."""
-        with self._client() as beli:
-            saves = _read(beli)
-            totals = {
-                "saved": _count(beli, "BOOKMARKED"),
-                "ranked": _count(beli, "RANK"),
-            }
-        self._remember(saves)
+        saves = self._sync()
         saved = [s for s in saves if not s.ranked]
-        got = {"saved": len(saved), "ranked": len(saves) - len(saved)}
-        lines = [f"{got['saved']} saved places and {got['ranked']} ranked places."]
+        lines = [f"{len(saves) - len(saved)} ranked places, and {len(saved)} saved but not ranked yet."]
 
         days = sorted(s.raw.saved_from for s in saved if s.raw.saved_from)
         if len(set(days)) > 1:
@@ -97,10 +108,7 @@ class BeliAccount:
         if lost:
             lines.append(f"{lost} have no location, so photos can't be matched to them.")
         lines.append(f"{sum(bool(s.place.link) for s in saves)} have a direct link into Beli.")
-        for kind, total in totals.items():
-            if total and total > got[kind]:
-                lines.append(f"Beli counts {total} {kind} places, so some didn't come through.")
-        return "\n".join(lines)
+        return "\n".join(lines + self.missing)
 
     def _remember(self, saves: list[Save]) -> None:
         fd = os.open(self._cache, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -115,18 +123,42 @@ class BeliAccount:
             return [], None
 
 
-def _read(beli: Beli) -> list[Save]:
-    codes = [c.code for c in beli.categories()] or ["RES"]
+def _read(beli: Beli) -> tuple[list[Save], dict[str, dict]]:
+    """Every place once, plus the type of each entry Beli sent, by list.
+
+    The entries are what Beli's own totals count: a place can be ranked under two
+    types, or be both saved and ranked, and still be one place here.
+    """
+    known = [c.code for c in beli.categories()]
+    known += [s.category for s in _optional(beli.scores.list) if s.category]
+    codes = list(dict.fromkeys(known + list(_CATEGORIES)))
+
+    def rows(fetch, code):
+        # A type Beli never mentioned may not exist, and that's no failure.
+        return fetch(code) if code in known else _optional(fetch, code)
+
     places: dict[int, Save] = {}
+    sent: dict[str, dict] = {"saved": {}, "ranked": {}}
     for code in codes:
-        for r in beli.rankings.list(code):
+        for r in rows(beli.rankings.list, code):
+            if r.id in sent["ranked"]:
+                continue
+            sent["ranked"][r.id] = code
             save = places.setdefault(r.business.id, _save(r.business, ranked=True))
             save.raw.visits += r.visit_dates
     for code in codes:
-        for b in beli.bookmarks.list(code):
+        for b in rows(beli.bookmarks.list, code):
+            sent["saved"].setdefault(b.id or (code, b.business.id), code)
             if b.business.id not in places:  # ranked since: nothing left to do
                 places[b.business.id] = _save(b.business, saved_on=_day(b.start_dt))
-    return list(places.values())
+    return list(places.values()), sent
+
+
+def _optional(fetch, *args) -> list:
+    try:
+        return fetch(*args)
+    except APIError:
+        return []
 
 
 def _save(b: Business, ranked: bool = False, saved_on: date | None = None) -> Save:

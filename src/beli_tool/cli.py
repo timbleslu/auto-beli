@@ -67,8 +67,8 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
     beli, notice = account.places()
     ranked = sum(s.ranked for s in beli)
     print(f"  {len(beli) - ranked} saved, {ranked} already ranked.", flush=True)
-    if notice:
-        print(f"  {notice}", flush=True)
+    for line in [notice] if notice else account.missing:
+        print(f"  {line}", flush=True)
 
     maps_places = collect_maps(cfg.saved_dir)
     if maps_places:
@@ -176,9 +176,9 @@ def sign_in(account: BeliAccount) -> bool:
 
 
 def login(account: BeliAccount) -> None:
-    if not sign_in(account):
+    if not account.connected and not sign_in(account):
         return
-    print("\nSigned in. Reading your lists, about 15 seconds…", flush=True)
+    print("\nSigned in. Reading your lists, about 20 seconds…", flush=True)
     try:
         print(f"\n{account.report()}\n\nNext: beli-tool run")
     except FAILURES as e:

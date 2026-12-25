@@ -172,7 +172,7 @@ network from browsing your photos and location history. It changes every run.
 | "Add your Google Places API key to…" | `provider = "google"` with no key. Add one (step 4) or set `provider = "auto"`. |
 | "Not connected to Beli" or "sign-in has expired" | Run `beli-tool login` (step 5), then tap Rescan. |
 | "Couldn't read your Beli lists" | Beli was unreachable or changed its private API. The last lists it read are used until it works again. |
-| "Beli counts N saved places, so some didn't come through" | The list is incomplete, so some saves won't be matched. Please open an issue. |
+| "Beli counts N saved places but sent M" | The list is incomplete, so a few saves may not be matched, or a place you ranked may be suggested. The rest works. |
 | Phone can't load the URL | Different Wi-Fi, or the `?t=` token is missing/stale. |
 | A visit matched the wrong restaurant | Say No and pick the right one. GPS drifts indoors; the nearest food hit isn't always right. |
 | A meal is missing | See "left out" under Check once you've been through everything. No food was recognized in the photos, or it's somewhere you photograph constantly. Saving the place brings it back. |
