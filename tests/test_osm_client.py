@@ -160,3 +160,75 @@ def test_sustained_timeouts_raise_actionable_message(monkeypatch):
 
     with pytest.raises(PlacesError, match="rerun in a few minutes"):
         _client(handler).nearby_food(1.0, 2.0)
+
+
+# ---- many spots in one request -------------------------------------------------
+
+_SPOTS = [(1.0, 2.0), (3.0, 4.0), (5.0, 6.0)]
+_COUNT = {"type": "count", "id": 0, "tags": {"total": "1"}}
+
+
+def _place(n):
+    return {"type": "node", "id": n, "lat": 1.0, "lon": 2.0,
+            "tags": {"name": f"P{n}", "amenity": "restaurant"}}
+
+
+def _names(client, spot):
+    return [p["name"] for p in client.nearby_food(*spot)]
+
+
+def test_prefetch_answers_every_spot_with_one_request():
+    bodies = []
+
+    def handler(request):
+        bodies.append(unquote_plus(request.read().decode()))
+        return httpx.Response(200, json={"elements": [_place(1), _place(2), _COUNT, _COUNT, _place(3), _COUNT]})
+
+    cache = PlacesCache()
+    c = _client(handler, cache=cache)
+    c.prefetch_nearby(_SPOTS)
+    assert [_names(c, s) for s in _SPOTS] == [["P1", "P2"], [], ["P3"]]
+    assert len(bodies) == 1 and all(f"around:60,{a},{b}" in bodies[0] for a, b in _SPOTS)
+    assert (c.calls, c.hits) == (3, 0)
+
+    again = _client(handler, cache=cache)  # the next run
+    again.prefetch_nearby(_SPOTS)
+    assert _names(again, _SPOTS[0]) == ["P1", "P2"]
+    assert len(bodies) == 1
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.Response(504),
+    httpx.Response(200, text="<html>busy</html>"),
+    httpx.Response(200, json={"elements": [_place(1), _COUNT]}),  # stops after one spot
+    httpx.Response(200, json={"elements": [_COUNT] * 3, "remark": "runtime error: Query timed out"}),
+])
+def test_a_failed_batch_falls_back_to_one_spot_at_a_time(answer):
+    def handler(request):
+        if "out count" in unquote_plus(request.read().decode()):
+            return answer
+        return httpx.Response(200, json={"elements": [_place(9)]})
+
+    c = _client(handler)
+    c.prefetch_nearby(_SPOTS)
+    assert [_names(c, s) for s in _SPOTS] == [["P9"]] * 3
+
+
+def test_batches_stop_after_failing_twice():
+    batches = []
+
+    def handler(request):
+        batches.append(1)
+        return httpx.Response(504)
+
+    c = _client(handler)
+    for _ in range(5):
+        c.prefetch_nearby(_SPOTS)
+    assert len(batches) == 4  # two tries, each on both servers
+
+
+def test_an_answer_cut_short_is_retried_not_cached(monkeypatch):
+    monkeypatch.setattr("beli_tool.osm_client.time.sleep", lambda s: None)
+    answers = [{"elements": [], "remark": "runtime error: Query timed out"}, {"elements": [_place(1)]}]
+    c = _client(lambda request: httpx.Response(200, json=answers.pop(0)), cache=PlacesCache())
+    assert _names(c, (1.0, 2.0)) == ["P1"]

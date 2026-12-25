@@ -145,3 +145,17 @@ def test_ranking_in_beli_clears_the_place_from_the_rank_list():
         led.confirm({"place_id": place_id, "name": name, "address": "", "lat": 40.7, "lon": -73.9})
     build_queue([], [], FakeClient(), led, beli=[_beli_save("Lilia", ranked=True)])
     assert [c["name"] for c in led.to_rank()] == ["Dhamaka"]
+
+
+def test_visits_are_looked_up_in_batches():
+    class Batching(FakeClient):
+        batches = []
+
+        def prefetch_nearby(self, points):
+            self.batches.append(points)
+
+    client = Batching()
+    raws = [RawPlace(source="photos", lat=10.0 + i, lon=-73.9, visit_date=date(2026, 1, 1),
+                     photo_ref=str(i), photo_refs=[str(i)], food=True) for i in range(60)]
+    build_queue([], raws, client, Ledger(":memory:"))
+    assert [len(b) for b in client.batches] == [25, 25, 10]

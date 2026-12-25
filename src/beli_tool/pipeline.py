@@ -11,6 +11,7 @@ from beli_tool.models import MatchedPlace, PlaceCandidate, RawPlace
 # Photographed on this many different days = home or work, not a restaurant.
 _HOME_DAYS = 15
 _GALLERY_CAP = 6
+_BATCH = 25  # visits looked up per request, where the map provider can
 
 
 @dataclass
@@ -59,7 +60,10 @@ def build_queue(
     total = len(maps_places) + len(visits)
 
     been: list[MatchedPlace] = []
-    for raw in visits:
+    prefetch = getattr(client, "prefetch_nearby", None)
+    for i, raw in enumerate(visits):
+        if prefetch and i % _BATCH == 0:
+            prefetch([(r.lat, r.lon) for r in visits[i:i + _BATCH]])
         m = match_photo_cluster(raw, client, saved)
         options = [m.match] if m.match else m.candidates
         if m.status == "no_match":

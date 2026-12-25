@@ -44,7 +44,7 @@ the "Photos" permission. That one governs a different API and does nothing here.
 ## 3. Optional: a Google Places API key (with billing on)
 
 Without a key, matching runs against OpenStreetMap: free, nothing to set up, but
-it knows fewer places and is paced to about one lookup per second. Add a key if
+it knows fewer places. Visits are looked up 25 at a time. Add a key if
 too many visits come up empty or with the wrong place.
 
 Matching goes through **Places API (New)**. Google requires a billing account

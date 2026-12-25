@@ -20,6 +20,7 @@ _NOMINATIM = "https://nominatim.openstreetmap.org/search"
 _USER_AGENT = f"beli-tool/{__version__} (github.com/kristenharim/beli-tool)"
 _MIN_INTERVAL_S = 1.0
 _MAX_RETRIES = 8
+_BATCH_TIMEOUT_S = 60
 
 # OSM tag values mapped into the matcher's type vocabulary (see
 # matcher._FOOD_TYPES). Anything unmapped passes through as-is and the
@@ -66,6 +67,8 @@ class OsmClient:
         self._cache = cache
         self._min_interval_s = min_interval_s
         self._last_call = 0.0
+        self._batched: dict[str, list[dict]] = {}  # looked up, not yet asked for
+        self._batch_failures = 0
         self.hits = 0
         self.calls = 0
 
@@ -79,20 +82,46 @@ class OsmClient:
         )
 
     def nearby_food(self, lat: float, lon: float, radius_m: int = 60) -> list[dict]:
-        q = (
-            "[out:json][timeout:25];("
-            f'nwr(around:{radius_m},{lat},{lon})["amenity"~"^({_AMENITY_RE})$"];'
-            f'nwr(around:{radius_m},{lat},{lon})["shop"="bakery"];'
-            ");out center 20;"
-        )
-        key = f"osm:nearby:{radius_m}:{round(lat, 6)}:{round(lon, 6)}"
+        q = "[out:json][timeout:25];" + _nearby_query(lat, lon, radius_m)
         return self._fetch(
-            key,
+            _nearby_key(lat, lon, radius_m),
             lambda attempt: self._http.post(
                 _OVERPASS_URLS[attempt % len(_OVERPASS_URLS)], data={"data": q}
             ),
             _parse_overpass,
         )
+
+    def prefetch_nearby(self, points: list[tuple[float, float]], radius_m: int = 60) -> None:
+        """Look up many spots in one request; nearby_food() then answers from it.
+
+        Only a speed-up. Whatever goes wrong, nearby_food() asks for each spot
+        itself, with its own retries and error message.
+        """
+        todo = {}
+        for lat, lon in points:
+            key = _nearby_key(lat, lon, radius_m)
+            if key not in self._batched and (self._cache is None or self._cache.get(key) is None):
+                todo[key] = _nearby_query(lat, lon, radius_m)
+        if len(todo) < 2 or self._batch_failures >= 2:
+            return
+        # The count after each spot's results marks where the next spot's begin.
+        q = f"[out:json][timeout:{_BATCH_TIMEOUT_S}];" + "".join(f"{s}out count;" for s in todo.values())
+        for url in _OVERPASS_URLS:
+            self._pace()
+            try:
+                r = self._http.post(url, data={"data": q}, timeout=_BATCH_TIMEOUT_S + 10)
+                answers = _split_batch(r.json()) if r.status_code == 200 else []
+            except (httpx.TransportError, ValueError):
+                continue
+            if len(answers) != len(todo):
+                continue
+            self._batch_failures = 0
+            for key, places in zip(todo, answers):
+                self._batched[key] = places
+                if self._cache is not None:
+                    self._cache.put(key, places)
+            return
+        self._batch_failures += 1
 
     def _pace(self) -> None:
         wait = self._min_interval_s - (time.monotonic() - self._last_call)
@@ -101,6 +130,9 @@ class OsmClient:
         self._last_call = time.monotonic()
 
     def _fetch(self, key: str, send, parse) -> list[dict]:
+        if key in self._batched:
+            self.calls += 1
+            return self._batched.pop(key)
         if self._cache is not None:
             cached = self._cache.get(key)
             if cached is not None:  # note: [] is a real hit, not a miss
@@ -118,10 +150,11 @@ class OsmClient:
                     time.sleep(min(2.0**attempt, 30.0))
                     continue
                 raise _overloaded(f"kept timing out ({type(e).__name__})") from e
-            if (r.status_code == 429 or r.status_code >= 500) and attempt < _MAX_RETRIES:
+            cut_short = r.status_code == 200 and _cut_short(r.json())
+            if (r.status_code == 429 or r.status_code >= 500 or cut_short) and attempt < _MAX_RETRIES:
                 time.sleep(_retry_delay(r, attempt))
                 continue
-            if r.status_code in (403, 429) or r.status_code >= 500:
+            if r.status_code in (403, 429) or r.status_code >= 500 or cut_short:
                 raise _overloaded(f"kept failing (HTTP {r.status_code})")
             r.raise_for_status()
             self.calls += 1
@@ -130,6 +163,38 @@ class OsmClient:
                 self._cache.put(key, places)
             return places
         raise RuntimeError("unreachable")  # pragma: no cover
+
+
+def _nearby_key(lat: float, lon: float, radius_m: int) -> str:
+    return f"osm:nearby:{radius_m}:{round(lat, 6)}:{round(lon, 6)}"
+
+
+def _nearby_query(lat: float, lon: float, radius_m: int) -> str:
+    return (
+        f'(nwr(around:{radius_m},{lat},{lon})["amenity"~"^({_AMENITY_RE})$"];'
+        f'nwr(around:{radius_m},{lat},{lon})["shop"="bakery"];'
+        ");out center 20;"
+    )
+
+
+def _cut_short(data) -> bool:
+    # Overpass reports running out of time as a 200 with a remark and whatever it
+    # had so far. Caching that would hide the restaurant for months.
+    return isinstance(data, dict) and "error" in data.get("remark", "")
+
+
+def _split_batch(data: dict) -> list[list[dict]]:
+    """One list of places per spot, or [] if the answer isn't complete."""
+    if _cut_short(data):
+        return []
+    answers, spot = [], []
+    for el in data.get("elements", []):
+        if el.get("type") == "count":
+            answers.append(_parse_overpass({"elements": spot}))
+            spot = []
+        else:
+            spot.append(el)
+    return answers
 
 
 def _overloaded(what: str) -> PlacesError:
