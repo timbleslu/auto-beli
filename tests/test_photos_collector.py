@@ -7,7 +7,7 @@ class StubSource:
     def __init__(self, pts):
         self._pts = pts
 
-    def points(self):
+    def points(self, since=None):
         return self._pts
 
 

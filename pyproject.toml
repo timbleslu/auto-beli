@@ -8,6 +8,11 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.29",
   "pydantic>=2.6",
+  # Exact, because it handles the Beli password: read a new version before moving.
+  "beli-client==0.2.0",
+  "segno>=1.6",
+  "pyarrow>=17",
+  "pmtiles>=3.4",
 ]
 
 [project.optional-dependencies]
@@ -30,4 +35,4 @@ where = ["src"]
 include-package-data = true
 
 [tool.setuptools.package-data]
-beli_tool = ["templates/*.html"]
+beli_tool = ["templates/*"]

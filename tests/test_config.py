@@ -13,10 +13,10 @@ def test_load_config_reads_toml(tmp_path):
     assert cfg.saved_dir.name == "inbox"
 
 
-def test_load_config_missing_key_raises(tmp_path, monkeypatch):
+def test_load_config_google_without_a_key_raises(tmp_path, monkeypatch):
     monkeypatch.delenv("BELI_PLACES_KEY", raising=False)
     cfg_file = tmp_path / "config.toml"
-    cfg_file.write_text("saved_dir = \"/tmp/x\"\n")
+    cfg_file.write_text('provider = "google"\n')
     with pytest.raises(RuntimeError):
         load_config(cfg_file)
 
@@ -59,19 +59,20 @@ def test_load_config_since_accepts_quoted_and_bare_dates(tmp_path, monkeypatch):
 def test_load_config_seeds_template_on_default_path(tmp_path, monkeypatch):
     monkeypatch.delenv("BELI_PLACES_KEY", raising=False)
     monkeypatch.setattr("beli_tool.config.DEFAULT_HOME", tmp_path / "home")
-    # No key yet, so it still raises, but it must have created a usable home.
-    with pytest.raises(RuntimeError):
-        load_config()
+    # First run, nothing edited yet: it must work, on the free provider.
+    assert load_config().provider == "overture"
     seeded = tmp_path / "home" / "config.toml"
     assert seeded.exists()
     assert "PASTE_YOUR_KEY_HERE" in seeded.read_text()
     assert (tmp_path / "home" / "inbox").is_dir()
 
 
-def test_load_config_placeholder_key_still_raises(tmp_path, monkeypatch):
+def test_load_config_placeholder_is_not_a_key(tmp_path, monkeypatch):
     monkeypatch.delenv("BELI_PLACES_KEY", raising=False)
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text('google_places_api_key = "PASTE_YOUR_KEY_HERE"\n')
+    assert load_config(cfg_file).provider == "overture"
+    cfg_file.write_text('provider = "google"\ngoogle_places_api_key = "PASTE_YOUR_KEY_HERE"\n')
     with pytest.raises(RuntimeError):
         load_config(cfg_file)
 
@@ -86,16 +87,16 @@ def test_load_config_max_visits_default_and_override(tmp_path, monkeypatch):
     assert load_config(override).max_visits == 50
 
 
-def test_load_config_provider_osm_needs_no_key(tmp_path, monkeypatch):
+def test_load_config_free_provider_needs_no_key(tmp_path, monkeypatch):
     monkeypatch.delenv("BELI_PLACES_KEY", raising=False)
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text('provider = "osm"\nsaved_dir = "/tmp/x"\n')
     cfg = load_config(cfg_file)
-    assert cfg.provider == "osm"
+    assert cfg.provider == "overture"  # "osm" is its old name
     assert cfg.api_key == ""
 
 
-def test_load_config_provider_defaults_to_google(tmp_path, monkeypatch):
+def test_load_config_auto_provider_uses_google_when_there_is_a_key(tmp_path, monkeypatch):
     monkeypatch.setenv("BELI_PLACES_KEY", "K")
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text('saved_dir = "/tmp/x"\n')

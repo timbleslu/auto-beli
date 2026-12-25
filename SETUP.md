@@ -1,10 +1,9 @@
 # Setup
 
-Everything needed to go from zero to a working worklist. Roughly 20 minutes,
-most of it waiting on Google.
-
-The three steps that trip people up have **no system prompt** and fail quietly,
-so they're first: Gatekeeper, Full Disk Access, and billing.
+Everything needed to go from zero to a list of places to rank. Running from
+source, you need steps 2, 5 and 8. Step 1 is only for the `.app`, steps 3 and 4
+only if you want Google's restaurant data instead of the free one, step 6 only if
+you also save places in Google Maps, and step 7 only if you use its Timeline.
 
 ---
 
@@ -33,23 +32,22 @@ app by hand:
 > System Settings → Privacy & Security → Full Disk Access → **+** → select
 > `Beli Staging.app` → make sure the toggle is **on** → reopen Beli.
 
+Running `beli-tool` from a terminal? Add the terminal app instead (Terminal,
+iTerm, VS Code…), then quit and reopen it.
+
 If it's not granted, the app tells you so and shows its own path. This is *not*
 the "Photos" permission. That one governs a different API and does nothing here.
 
 > Re-granting after an update is expected: the app is unsigned, so macOS may see
 > a rebuilt version as a different app.
 
-## 3. Get a Google Places API key (with billing on)
+## 3. Optional: a Google Places API key (with billing on)
 
-> **Don't want a Google billing account?** Skip this step and step 4: set
-> `provider = "osm"` in `config.toml` and matching runs against OpenStreetMap
-> (Overpass + Nominatim) for free, no key needed. The trade is thinner
-> coverage, so more places land in the review queue. Lookups are paced to
-> about one per second per the OSM fair-use policy; the cache means each
-> place is only ever looked up once.
+Without a key, restaurants come from Overture Maps: free, nothing to set up. Add
+a key only if too many visits come up empty or with the wrong place.
 
 Matching goes through **Places API (New)**. Google requires a billing account
-even though real usage lands in the free tier.
+even for free-tier usage.
 
 1. Go to <https://console.cloud.google.com/> and create a project.
 2. **Enable billing** on it (Billing → link an account). Without this every
@@ -61,8 +59,8 @@ even though real usage lands in the free tier.
 5. Recommended: restrict the key to Places API (New) so a leak can't cost you.
 
 Costs: each saved place and each photo-visit is one lookup, and results are
-cached for 90 days, so re-runs are free. A few hundred places sits inside
-Google's monthly free allowance.
+cached for 90 days, so re-runs are free. Check Google's current pricing for the
+free monthly allowance.
 
 If the key is wrong, billing is off, or the API isn't enabled, Beli says so in
 plain language rather than dying, but it can't run until it's fixed.
@@ -78,9 +76,9 @@ Open `~/Library/Application Support/beli-tool/config.toml` and replace
 Worth setting while you're in there:
 
 ```toml
-# Ignore photos older than this. Without it, every run walks your whole library.
+# Ignore photos older than this. If unset: the month of your first Beli save.
 since = "2024-01-01"
-# Photo visits matched per run, newest first. Each one costs a lookup.
+# Only with a Google key: visits looked up per run, near a saved place first.
 max_visits = 300
 ```
 
@@ -99,30 +97,106 @@ The ledger stays the source of truth; this is the readable copy that outlives it
 Writes are best-effort: if the vault is missing or mid-sync, the add still
 counts and only the log line is skipped.
 
-## 5. Export your Google Maps saved lists
+## 5. Sign in to Beli
+
+```sh
+beli-tool login
+```
+
+It asks for the email or phone number and password you use in Beli, then prints
+what Beli shared: how many saved and ranked places, how many saves have a date,
+and whether anything is missing. It's counts only, so it's safe to paste into a
+bug report.
+
+Only sign-in and reads are ever sent. The password isn't stored. The session
+lasts about a week between uses; after that, `beli-tool run` asks again.
+`beli-tool logout` removes the session and the saved copy of your lists.
+
+If you use Beli through Sign in with Apple or Google and have no password, this
+won't work.
+
+## 6. Optional: Google Maps saved places
+
+Only if you also save restaurants in Google Maps.
 
 1. Go to <https://takeout.google.com/>.
-2. **Deselect all**, then select only **Maps (your places)**.
+2. **Deselect all**, then select **Saved** (your lists, like Want to go) and
+   **Maps (your places)** (your starred places).
 3. Export, wait for the email, download the zip.
-4. Find the `.csv` files (Want to go, Favorites, Starred places…) and drop them
-   into `~/Library/Application Support/beli-tool/inbox/`.
+4. Drop the `.zip` into `~/Library/Application Support/beli-tool/inbox/` as it
+   is. Leave older exports there too.
 
-The filename becomes the list name, so keep them meaningfully named. Photos-only
-runs work fine if you skip this: the inbox can stay empty.
+**About save dates.** Google exports a date for starred places but not for
+lists. For lists, the tool compares exports: a place that's in this one and
+wasn't in the last was saved in between. So the first export can't tell when list
+places were saved, and later ones can. Exporting regularly helps; Takeout can do
+it on a schedule (every 2 months for a year).
 
-## 6. Run it
+## 7. Optional: Google Maps Timeline
 
-Open **Beli Staging.app**. It scans, then shows a dialog with a URL like
-`http://192.168.1.42:8000/?t=AbC123`. Open that on your phone (same Wi-Fi).
+On your iPhone, in Google Maps: your picture → **Your Timeline** → **…** →
+**Location and privacy settings** → **Export Timeline data**. (Some versions have it
+under Settings → Personal content.) AirDrop the file to your Mac. That's all: the newest one in Downloads, on the Desktop or in
+`~/Library/Application Support/beli-tool/inbox/` is used, and the run says which.
+If macOS asks whether Terminal may read those folders, allow it or use `inbox/`.
+
+It adds two things, both good to about a block and never based on the place
+Google guessed:
+
+- Food photos with no location are placed by where you were at the time.
+- A stop of 25 minutes to 4 hours within 100 m of a place you'd saved about two
+  weeks either side gets a card even without photos. These come last.
+
+The file is read on your Mac and isn't copied or sent anywhere. It's a full
+record of where you've been, so delete it from Downloads when you're done with it.
+
+## 8. Run it
+
+From a terminal: `beli-tool run`. Or open **Beli Staging.app**. It scans, then
+opens the page in your browser. Scan the code on it with your phone (same Wi-Fi),
+or type in the printed address, like `http://192.168.1.42:8000/?t=AbC123`.
 
 The `?t=` token is required: it's what stops anyone else on a coffee-shop
 network from browsing your photos and location history. It changes every run.
 
-For each card: rate it, tap **Copy name & open Beli**, paste, then tap
-**Added ✓** so it never comes back. **Rescan** re-reads photos and CSVs without
-a restart. Quit the app when you're done.
+**Check** shows one restaurant at a time, with all your photos of it. It's laid out
+for a laptop; on a phone, scroll the card.
 
-From a terminal instead: `beli-tool run`.
+- **Yes** (swipe right, or →) sends the place to Rank.
+- **No** (swipe left, or ←) asks which nearby place it was. Click it, or press its
+  number.
+- **Look harder** (or `0`), if it was none of these, looks further each time:
+  1. Places you saved on Beli in the two weeks before and after, wherever they are.
+  2. Then the card goes to the end. When it comes up again, it lists places within
+     0.3 miles and what you saved within three months.
+  3. **Still no** moves the photos to **Couldn't place**, under Rank. There you can
+     search for the restaurant by name, put the photos back in Check, or drop them.
+- **Not food** (or `f`) drops all the photos on the card for good. It's the only
+  answer that does; the others keep them.
+- **Checkboxes** take some photos off a card: check them, or a date for that whole
+  visit. Then **Not food** (or `f`) drops just those, and **Somewhere else** (or `s`)
+  gives them their own card, which comes next. Your answer to the card is then about
+  the photos that are left. Esc unchecks all. The card says "From two places?" where
+  that looks likely.
+- Click a photo to see all of it, full size. ← and → go through the rest; click it
+  or press Esc to close. Pointing at a small photo shows it on the card.
+- On the map, the blue dot is where the photos were taken and the pin is the
+  restaurant. A pale circle means the position is from your Timeline, so it's rough.
+- **See photos of it on Google Maps** opens the restaurant's page there.
+
+**Rank** lists what you confirmed:
+
+- Type a review of the restaurant if you want one. It's for Beli's Notes, which is
+  one per restaurant; a caption on a photo is separate, and added in Beli. It saves
+  as you type and shows up on your phone.
+- **Rank in Beli** (on the phone) copies the review, opens the place in Beli and
+  takes it off the list. If Beli doesn't open on the place itself, tap **Copy
+  name** and use its search.
+- **Remove** means it's the right place but you don't want to rank it.
+- **Done**, at the bottom, keeps every place that has left the list and what you
+  wrote about it. **Put back** returns one to the list.
+
+**Undo** (or `z`) takes back the last thing you did.
 
 ---
 
@@ -134,11 +208,17 @@ From a terminal instead: `beli-tool run`.
 | "Beli needs Full Disk Access" | Step 2. There is no prompt; add it manually. |
 | "Google rejected the Places request" | Key wrong, billing off, or Places API (New) not enabled (step 3). |
 | "rate-limiting or you're out of quota" | Over the free tier or hitting limits: check the quota page. |
-| "Add your Google Places API key to…" | The template key is still in `config.toml` (step 4). |
-| 0 saved places found | No `.csv` in `inbox/`, or they're the wrong Takeout export (step 5). |
+| "Add your Google Places API key to…" | `provider = "google"` with no key. Add one (step 4) or set `provider = "auto"`. |
+| "Not connected to Beli" or "sign-in has expired" | Run `beli-tool login` (step 5), then tap Rescan. |
+| "Couldn't read your Beli lists" | Beli was unreachable or changed its private API. The last lists it read are used until it works again. |
+| "Beli counts N saved places but sent M" | The list is incomplete, so a few saves may not be matched, or a place you ranked may be suggested. The rest works. |
+| The map has no streets | They couldn't be downloaded. The dot and pin are still right, and it tries again a minute later. |
+| "Couldn't read …Timeline….json" | It isn't an iPhone Timeline export, or it's cut off. Export it again (step 7). |
 | Phone can't load the URL | Different Wi-Fi, or the `?t=` token is missing/stale. |
-| A visit matched the wrong restaurant | Tap Skip. GPS drifts indoors; the nearest food hit isn't always right. |
-| Places under "Couldn't match" | No restaurant found there: a home-cooked meal, a park, a bad GPS fix. |
+| A visit matched the wrong restaurant | Say No and pick the right one. GPS drifts indoors; the nearest food hit isn't always right. |
+| A meal is missing | See "left out" under Check once you've been through everything. No food was recognized in the photos, it's somewhere you photograph constantly, or it's beside a place you've already ranked. |
+| "Couldn't download the list of restaurants" | No internet, or the dataset is briefly unavailable. Your saved places still match. Tap Rescan to try again. |
+| Places under "Couldn't match" | On a Google Maps list, but no restaurant was found by that name. |
 
 **Still stuck? Read the log.** Every run appends to
 `~/Library/Application Support/beli-tool/beli-tool.log`: what the config was, how
@@ -154,7 +234,10 @@ It never contains your API key. It rotates at ~500KB, keeping 2 old copies.
 **Where things live**, all under `~/Library/Application Support/beli-tool/`:
 
 - `config.toml`: your key and settings
-- `inbox/`: Takeout CSVs
+- `inbox/`: Takeout and Timeline exports
+- `beli-session.json`: your Beli session token. Treat it like a password.
+- `beli-places.json`: the last copy of your Beli lists
+- `restaurants.sqlite` and `maps/`: downloaded map data. Safe to delete.
 - `ledger.sqlite`: what you've handled + the Places cache
 - `ledger.sqlite.bak`: the previous run's copy, made at every startup
 - `beli-tool.log`: what happened, every run

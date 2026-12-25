@@ -23,23 +23,41 @@ class PhotoPoint:
     lat: float
     lon: float
     taken: datetime
+    # Photos' own labels: True = food in frame, False = labelled but no food,
+    # None = not labelled (yet), so no evidence either way.
+    food: bool | None = None
+    rough: bool = False  # placed by the Timeline, not by the photo itself
 
 
 @dataclass
 class Cluster:
     points: list[PhotoPoint] = field(default_factory=list)
 
+    def _mean(self, value) -> float:
+        # A photo's own GPS beats the Timeline wherever there is any.
+        own = [p for p in self.points if not p.rough] or self.points
+        return sum(map(value, own)) / len(own)
+
     @property
     def lat(self) -> float:
-        return sum(p.lat for p in self.points) / len(self.points)
+        return self._mean(lambda p: p.lat)
 
     @property
     def lon(self) -> float:
-        return sum(p.lon for p in self.points) / len(self.points)
+        return self._mean(lambda p: p.lon)
+
+    @property
+    def rough(self) -> bool:
+        return all(p.rough for p in self.points)
 
     @property
     def count(self) -> int:
         return len(self.points)
+
+    @property
+    def food(self) -> bool | None:
+        known = [p.food for p in self.points if p.food is not None]
+        return any(known) if known else None
 
     @property
     def earliest(self) -> datetime:
@@ -50,20 +68,18 @@ def cluster_photos(
     points: list[PhotoPoint], radius_m: float = 75.0, time_gap_hours: float = 6.0
 ) -> list[Cluster]:
     clusters: list[Cluster] = []
+    # Input is time-sorted, so a cluster that has gone quiet for longer than the
+    # gap can never grow again. Dropping it keeps a decade of photos fast.
+    recent: list[Cluster] = []
+    gap = time_gap_hours * 3600
     for pt in sorted(points, key=lambda p: p.taken):
-        placed = False
-        for c in clusters:
-            within_space = haversine_m(pt.lat, pt.lon, c.lat, c.lon) <= radius_m
-            # input is time-sorted, so c.points[-1] is the cluster's most recent
-            # point; abs() is defensive against any future unsorted caller
-            within_time = (
-                abs((pt.taken - c.points[-1].taken).total_seconds())
-                <= time_gap_hours * 3600
-            )
-            if within_space and within_time:
+        recent = [c for c in recent if (pt.taken - c.points[-1].taken).total_seconds() <= gap]
+        for c in recent:
+            if haversine_m(pt.lat, pt.lon, c.lat, c.lon) <= radius_m:
                 c.points.append(pt)
-                placed = True
                 break
-        if not placed:
-            clusters.append(Cluster(points=[pt]))
+        else:
+            c = Cluster(points=[pt])
+            clusters.append(c)
+            recent.append(c)
     return clusters

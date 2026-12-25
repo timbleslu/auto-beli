@@ -10,20 +10,19 @@ DEFAULT_HOME = Path.home() / "Library" / "Application Support" / "beli-tool"
 LOG_PATH = DEFAULT_HOME / "beli-tool.log"
 
 _TEMPLATE = """\
-# Matching provider: "google" (Places API (New), needs the key below plus a
-# billing account) or "osm" (OpenStreetMap via Overpass + Nominatim: free, no
-# key, no billing; coverage is thinner, so more visits land in review).
-provider = "google"
+# Where restaurants come from. "auto" uses Google if there's a key below, else
+# Overture Maps, which is free. "google" is Places API (New) and needs a billing
+# account.
+provider = "auto"
 google_places_api_key = "PASTE_YOUR_KEY_HERE"
-# Folder holding your Google Takeout "Saved/*.csv" lists.
+# Folder for your Google Takeout export. Drop the .zip in as it is.
 saved_dir = "{home}/inbox"
 db_path = "{home}/ledger.sqlite"
-# Cap on how many photo "visits" (most recent first) to match per run.
-# Each visit is one lookup (billed on "google", free on "osm"); raise this to
-# process more backlog.
+# Only for "google": how many photo visits to look up (and pay for) per run.
+# Ones near a saved place go first, then the most recent.
 max_visits = 300
-# Ignore photos taken before this date. Keeps the library scan bounded —
-# without it every run walks your entire Photos history.
+# Ignore photos taken before this date. If unset, it's the month of your first
+# Beli save, or everything if you're not signed in to Beli.
 # since = "2024-01-01"
 # Optional: mirror every place you add into an Obsidian note, as a running
 # history. The note is created on first write. Leave unset to skip entirely.
@@ -66,18 +65,24 @@ def load_config(path: str | Path | None = None) -> Config:
     data: dict = {}
     if path.exists():
         data = tomllib.load(path.open("rb"))
-    provider = str(data.get("provider", "google")).lower()
-    if provider not in ("google", "osm"):
+    provider = str(data.get("provider", "auto")).lower()
+    if provider == "osm":  # what the free option used to be
+        provider = "overture"
+    if provider not in ("auto", "google", "overture"):
         raise RuntimeError(
-            f'config: provider must be "google" or "osm", got "{provider}" in {path}'
+            f'config: provider must be "auto", "google" or "overture", got "{provider}" in {path}'
         )
-    api_key = data.get("google_places_api_key") or os.environ.get("BELI_PLACES_KEY", "")
-    if provider == "google" and (not api_key or api_key == "PASTE_YOUR_KEY_HERE"):
+    api_key = data.get("google_places_api_key", "")
+    if not api_key or api_key == "PASTE_YOUR_KEY_HERE":
+        api_key = os.environ.get("BELI_PLACES_KEY", "")
+    if provider == "auto":
+        provider = "google" if api_key else "overture"
+    if provider == "google" and not api_key:
         raise RuntimeError(
             f"Add your Google Places API key to {path}\n"
             "(or set the BELI_PLACES_KEY environment variable), then reopen.\n"
-            'No Google billing account? Set provider = "osm" in the same file '
-            "to match against OpenStreetMap for free instead."
+            'No Google billing account? Set provider = "auto" in the same file '
+            "to match for free instead."
         )
     saved_dir = Path(data.get("saved_dir", DEFAULT_HOME / "inbox")).expanduser()
     db_path = Path(data.get("db_path", DEFAULT_HOME / "ledger.sqlite")).expanduser()

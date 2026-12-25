@@ -1,6 +1,6 @@
 from datetime import date
-from beli_tool.models import RawPlace
-from beli_tool.matcher import match_maps_place, match_photo_cluster
+from beli_tool.models import PlaceCandidate, RawPlace
+from beli_tool.matcher import Save, SavedPlaces, match_maps_place, match_photo_cluster
 
 
 class FakeClient:
@@ -105,3 +105,137 @@ def test_match_photo_no_food_nearby():
          "types": ["park"], "geometry": {"location": {"lat": 40.0, "lng": -73.0}}}])
     m = match_photo_cluster(raw, client)
     assert m.status == "no_match" and m.bucket == "been" and m.match is None
+
+
+# ---- photos against saved places --------------------------------------------
+
+HERE = (40.7175, -73.9524)
+VISIT = date(2026, 4, 12)
+
+
+def _north(metres):
+    return HERE[0] + metres / 111_195
+
+
+def _place(pid, name, metres):
+    return {"place_id": pid, "name": name, "vicinity": "x", "types": ["restaurant"],
+            "geometry": {"location": {"lat": _north(metres), "lng": HERE[1]}}}
+
+
+def _visit():
+    return RawPlace(source="photos", lat=HERE[0], lon=HERE[1], visit_date=VISIT)
+
+
+def _saved(name, metres=None, on=None, pid=None):
+    raw = RawPlace(source="maps", name=name, source_list="Want to go", saved_from=on, saved_to=on)
+    place = None
+    if metres is not None:
+        place = PlaceCandidate(place_id=pid or name, name=name, address="", category="restaurant",
+                               lat=_north(metres), lon=HERE[1])
+    return Save(raw, place)
+
+
+def test_a_saved_place_beats_a_nearer_unsaved_one():
+    client = FakeClient(nearby=[_place("near", "Deli", 5), _place("Lilia", "Lilia", 40)])
+    m = match_photo_cluster(_visit(), client, SavedPlaces([_saved("Lilia", 40)]))
+    assert m.status == "confident" and m.match.name == "Lilia"
+    assert m.match.why == "Want to go list"
+    assert [c.name for c in m.candidates] == ["Deli"]  # still offered under "Wrong place?"
+
+
+def test_the_one_saved_around_the_visit_beats_one_saved_long_ago():
+    client = FakeClient(nearby=[_place("A", "Alpha", 10), _place("B", "Beta", 30)])
+    saves = SavedPlaces([_saved("Alpha", 10, on=date(2023, 1, 1)), _saved("Beta", 30, on=date(2026, 4, 9))])
+    m = match_photo_cluster(_visit(), client, saves)
+    assert m.status == "confident" and m.match.name == "Beta"
+    assert m.match.why == "Want to go list, saved 3 days before"
+
+
+def test_two_equally_likely_saved_places_are_put_to_the_user():
+    client = FakeClient(nearby=[_place("A", "Alpha", 10), _place("B", "Beta", 15), _place("C", "Deli", 5)])
+    m = match_photo_cluster(_visit(), client, SavedPlaces([_saved("Alpha", 10), _saved("Beta", 15)]))
+    assert m.status == "ambiguous"
+    assert [c.name for c in m.candidates] == ["Alpha", "Beta"]  # the unsaved deli is out
+
+
+def test_a_save_beyond_the_lookup_radius_is_still_considered():
+    m = match_photo_cluster(_visit(), FakeClient(nearby=[]), SavedPlaces([_saved("Lilia", 120)]))
+    assert m.status == "confident" and m.match.name == "Lilia"
+
+
+def test_a_save_whose_lookup_hit_the_wrong_city_still_matches_by_name():
+    client = FakeClient(nearby=[_place("right", "Lilia", 10)])
+    wrong_city = _saved("Lilia", 900_000, pid="wrong")
+    m = match_photo_cluster(_visit(), client, SavedPlaces([wrong_city]))
+    assert m.match.place_id == "right" and m.match.why
+
+
+def test_save_timing_wording():
+    def why(start, end=None):
+        s = _saved("X")
+        s.raw.saved_from, s.raw.saved_to = start, end or start
+        return s.why(VISIT).removeprefix("Want to go list")
+
+    assert why(VISIT) == ", saved that day"
+    assert why(date(2026, 4, 13)) == ", saved 1 day after"
+    assert why(date(2026, 4, 1), date(2026, 5, 1)) == ", saved around then"
+    assert why(date(2025, 1, 1)) == ""  # too long ago to mean anything
+    assert why(date(2025, 1, 1), date(2026, 5, 1)) == ""  # window too wide to mean anything
+
+
+# ---- places from Beli --------------------------------------------------------
+
+
+def _beli(name, metres=0, ranked=False, saved=None, visits=(), id_=None, link=None):
+    lat = 40.7 + metres / 111_195
+    raw = RawPlace(source="beli", name=name, lat=lat, lon=-73.9, source_list="Want to Try",
+                   saved_from=saved, saved_to=saved, visits=list(visits))
+    place = PlaceCandidate(place_id=id_ or f"g-{name}", name=name, address="Brooklyn",
+                           category="restaurant", lat=lat, lon=-73.9, ranked=ranked, link=link)
+    return Save(raw, place)
+
+
+def _rec(name, metres=0, id_=None):
+    return {"place_id": id_ or f"osm:{name}", "name": name, "vicinity": "x",
+            "types": ["restaurant"],
+            "geometry": {"location": {"lat": 40.7 + metres / 111_195, "lng": -73.9}}}
+
+
+_VISIT = RawPlace(source="photos", lat=40.7, lon=-73.9, visit_date=date(2026, 4, 12))
+
+
+def test_beli_save_from_around_the_visit_beats_a_closer_place():
+    client = FakeClient(nearby=[_rec("Bedford Deli", 5), _rec("Lilia", 60)])
+    lilia = _beli("Lilia", 50, saved=date(2026, 4, 9), link="https://beli.app.link/l")
+    m = match_photo_cluster(_VISIT, client, SavedPlaces([lilia]))
+    assert m.status == "confident" and m.match.name == "Lilia"
+    assert m.match.why == "Want to Try list, saved 3 days before"
+    # Beli's own entry replaces the map's, so the link and id carry over once.
+    assert m.match.link == "https://beli.app.link/l" and m.match.place_id == "g-Lilia"
+    assert [c.name for c in m.candidates] == ["Bedford Deli"]
+
+
+def test_photos_beside_a_ranked_place_are_taken_to_be_from_there():
+    client = FakeClient(nearby=[_rec("New Spot", 5)])
+    m = match_photo_cluster(_VISIT, client, SavedPlaces([_beli("Old Haunt", 25, ranked=True)]))
+    assert m.match.name == "Old Haunt" and m.match.ranked
+
+
+def test_ranked_place_down_the_block_does_not_hide_a_new_one():
+    client = FakeClient(nearby=[_rec("New Spot", 5)])
+    m = match_photo_cluster(_VISIT, client, SavedPlaces([_beli("Old Haunt", 110, ranked=True)]))
+    assert m.match.name == "New Spot"
+
+
+def test_visit_logged_in_beli_settles_it():
+    client = FakeClient(nearby=[_rec("New Spot", 5)])
+    old = _beli("Old Haunt", 45, ranked=True, visits=[date(2026, 4, 12)])
+    m = match_photo_cluster(_VISIT, client, SavedPlaces([old]))
+    assert m.match.name == "Old Haunt" and m.match.ranked
+
+
+def test_similar_name_next_door_is_not_the_ranked_place():
+    client = FakeClient(nearby=[_rec("John's Pizza", 5)])
+    m = match_photo_cluster(_VISIT, client, SavedPlaces([_beli("Joe's Pizza", 40, ranked=True)]))
+    options = {c.name: c.ranked for c in [m.match, *m.candidates]}
+    assert options == {"Joe's Pizza": True, "John's Pizza": False}

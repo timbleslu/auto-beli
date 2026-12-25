@@ -16,44 +16,6 @@ def _client(handler, cache=None):
     )
 
 
-def test_nearby_food_queries_overpass_and_normalizes():
-    def handler(request):
-        assert "overpass" in request.url.host
-        body = unquote_plus(request.read().decode())
-        assert "around:60" in body
-        assert "amenity" in body
-        return httpx.Response(200, json={"elements": [
-            {"type": "node", "id": 42, "lat": 40.7184, "lon": -73.9568,
-             "tags": {"name": "Lilia", "amenity": "restaurant",
-                      "addr:housenumber": "567", "addr:street": "Union Ave"}},
-        ]})
-
-    r = _client(handler).nearby_food(40.7184, -73.9568)[0]
-    assert r["place_id"] == "osm:node/42"
-    assert r["name"] == "Lilia"
-    assert r["vicinity"] == "567 Union Ave"
-    assert "restaurant" in r["types"]
-    assert r["geometry"]["location"]["lat"] == 40.7184
-    assert r["geometry"]["location"]["lng"] == -73.9568
-
-
-def test_nearby_food_maps_osm_tags_and_uses_way_center():
-    def handler(request):
-        return httpx.Response(200, json={"elements": [
-            {"type": "way", "id": 7, "center": {"lat": 1.0, "lon": 2.0},
-             "tags": {"name": "Shake Shack", "amenity": "fast_food"}},
-            {"type": "node", "id": 8, "lat": 1.0, "lon": 2.0,
-             "tags": {"amenity": "restaurant"}},  # unnamed: dropped
-        ]})
-
-    results = _client(handler).nearby_food(1.0, 2.0)
-    assert len(results) == 1
-    r = results[0]
-    assert r["place_id"] == "osm:way/7"
-    assert r["types"] == ["meal_takeaway"]  # matcher's vocabulary, not OSM's
-    assert r["geometry"]["location"]["lat"] == 1.0
-
-
 def test_text_search_queries_nominatim_and_normalizes():
     def handler(request):
         assert "nominatim" in request.url.host
@@ -90,11 +52,11 @@ def test_cache_short_circuits_second_lookup():
 
     def handler(request):
         seen["n"] += 1
-        return httpx.Response(200, json={"elements": []})
+        return httpx.Response(200, json=[])
 
     c = _client(handler, cache=PlacesCache())
-    assert c.nearby_food(1.0, 2.0) == []
-    assert c.nearby_food(1.0, 2.0) == []  # served from cache, even though empty
+    assert c.text_search("Lilia") == []
+    assert c.text_search("Lilia") == []  # served from cache, even though empty
     assert seen["n"] == 1
     assert (c.calls, c.hits) == (1, 1)
 
@@ -107,24 +69,10 @@ def test_retries_transient_failures_then_succeeds(monkeypatch):
         seen["n"] += 1
         if seen["n"] < 3:
             return httpx.Response(504)
-        return httpx.Response(200, json={"elements": []})
+        return httpx.Response(200, json=[])
 
-    assert _client(handler).nearby_food(1.0, 2.0) == []
+    assert _client(handler).text_search("Lilia") == []
     assert seen["n"] == 3
-
-
-def test_rotates_to_mirror_on_server_error(monkeypatch):
-    monkeypatch.setattr("beli_tool.osm_client._retry_delay", lambda r, a: 0)
-    hosts = []
-
-    def handler(request):
-        hosts.append(request.url.host)
-        if len(hosts) == 1:
-            return httpx.Response(504)
-        return httpx.Response(200, json={"elements": []})
-
-    assert _client(handler).nearby_food(1.0, 2.0) == []
-    assert hosts[0] != hosts[1]  # second attempt went to the other mirror
 
 
 def test_sustained_server_errors_raise_actionable_message(monkeypatch):
@@ -134,7 +82,7 @@ def test_sustained_server_errors_raise_actionable_message(monkeypatch):
         return httpx.Response(504)
 
     with pytest.raises(PlacesError, match="rerun in a few minutes"):
-        _client(handler).nearby_food(1.0, 2.0)
+        _client(handler).text_search("Lilia")
 
 
 def test_transport_timeout_retries_then_succeeds(monkeypatch):
@@ -144,11 +92,11 @@ def test_transport_timeout_retries_then_succeeds(monkeypatch):
         seen["n"] += 1
         if seen["n"] == 1:
             raise httpx.ReadTimeout("read timed out")
-        return httpx.Response(200, json={"elements": []})
+        return httpx.Response(200, json=[])
 
     c = _client(handler)
     monkeypatch.setattr("beli_tool.osm_client.time.sleep", lambda s: None)
-    assert c.nearby_food(1.0, 2.0) == []
+    assert c.text_search("Lilia") == []
     assert seen["n"] == 2
 
 
@@ -159,4 +107,4 @@ def test_sustained_timeouts_raise_actionable_message(monkeypatch):
         raise httpx.ReadTimeout("read timed out")
 
     with pytest.raises(PlacesError, match="rerun in a few minutes"):
-        _client(handler).nearby_food(1.0, 2.0)
+        _client(handler).text_search("Lilia")

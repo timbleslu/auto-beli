@@ -1,40 +1,80 @@
 # Beli staging tool
 
-Aggregates Google Maps saved lists (→ Want to Try) and GPS-stamped photos
-(→ Been) into a phone-friendly worklist for fast manual entry into Beli.
-Matching uses each photo's embedded GPS coordinate (not image content) via the
-Google Places API (New), or for free via OpenStreetMap: set `provider = "osm"`
-in `config.toml` and matching goes through Overpass + Nominatim instead, with
-no API key and no billing account (coverage is thinner, so more places land in
-the review queue). A local SQLite ledger keeps it incremental (each run
-shows only places you haven't handled yet), and lookup responses are cached in
-the same file, so re-runs don't re-query (or re-pay for) what was already
-answered.
+Suggests restaurants for you to rank in Beli, so ranking is the only part left
+to do. It matches your geotagged photos against the places you've saved in Beli,
+gives extra weight to places saved around the time the photos were taken, and
+leaves out what you've already ranked. You swipe to confirm each match, type a
+review if you want one, and rank.
 
-Set `since` in `config.toml` to bound how far back the Photos scan reaches;
-without it, every run walks your whole library. Set `obsidian_log` to mirror
+How a photo becomes a suggestion:
+
+1. Photos taken close together in place and time count as one visit.
+2. Visits with no food in the pictures are left out (Apple Photos has already
+   labelled them), unless they're at a place you saved. So are spots you
+   photograph constantly, like home.
+3. Each remaining visit is matched to a place by distance, whether you saved it,
+   and how close the save was to the visit. If two places are about as likely,
+   the card asks which one it was. If it's one you've already ranked, there's no
+   card.
+4. Each card has a small map of where the photos were taken, and a link to the
+   place's pictures on Google Maps.
+
+With a Google Maps Timeline export (optional), food photos that have no location
+are placed by where you were at the time, and a meal-length stop by a place
+you'd just saved gets a card even without photos. Timeline is only trusted to
+about a block: which restaurant Google says you were at is ignored.
+
+Restaurants come from [Overture Maps](https://overturemaps.org), a free public
+dataset with no key, and so do the streets on the maps. Only the areas you've
+been to are downloaded, once, and matching and map drawing happen on your Mac, so
+no photo or exact location leaves it. Tapping a Google Maps link opens Google. Your
+photos go only to your phone, over your own Wi-Fi. With a Google Places API key
+in `config.toml` it asks Google instead, which does get the coordinates. A local
+SQLite ledger remembers what you've handled, so each run shows only new places.
+
+**About the Beli connection.** Beli has no public API or export. This reads your
+lists through the private API its app uses, via
+[`beli-client`](https://pypi.org/project/beli-client/), which is unofficial. It
+only reads: nothing is ranked, saved or changed for you. Your password goes to
+Beli and isn't stored; a session token is, in a file only your user can read.
+Beli could change the API or object to its use, so there's some risk of it
+breaking or of your account being flagged. Without signing in, the tool still
+works from photos alone.
+
+Photos are read from the month of your first Beli save. Set `since` in
+`config.toml` to start earlier or later. Set `obsidian_log` to mirror
 every add into an Obsidian note as a running history. Every run appends to
 `~/Library/Application Support/beli-tool/beli-tool.log`. The .app has no
 console, so that file is the record of what it did.
 
 ## Install
 
-**As an app (no terminal):** download from the
+**From the terminal** (the only way to get this fork's matching). No Python
+needed: [`uv`](https://docs.astral.sh/uv/) downloads its own.
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+~/.local/bin/uv tool install --python 3.13 https://github.com/timbleslu/auto-beli/archive/refs/heads/main.zip
+```
+
+Then `~/.local/bin/beli-tool run`. To update, run the second line again with
+`--reinstall`. To work on the code: `pip install -e .` in a Python 3.11+ venv.
+
+**As an app (no terminal):** the original project's build, without the matching
+described above. Download from the
 [release page](https://kristenharim.github.io/beli-tool/), unzip, and drag
 **Beli Staging.app** to Applications. First launch: right-click → Open (it's
 unsigned). Double-clicking it runs the same thing as `beli-tool run` below and
 shows the phone URL in a dialog.
 
-**From source:** `python3 -m venv .venv && . .venv/bin/activate && pip install -e .`
-
 ## One-time setup
 
-**→ [SETUP.md](SETUP.md)** walks the whole thing: the Gatekeeper first-open, the
-Full Disk Access grant (no prompt, you add it by hand), the Places API key and
-billing, the Takeout export, and a troubleshooting table.
+**→ [SETUP.md](SETUP.md)** walks the whole thing: the Full Disk Access grant (no
+prompt, you add it by hand), signing in to Beli, the optional Places API key and
+Google Maps export, and a troubleshooting table.
 
 First run creates `~/Library/Application Support/beli-tool/` with a template
-`config.toml` and an `inbox/` folder, then tells you to add your key.
+`config.toml` and an `inbox/` folder.
 
 > **Upgrading from 0.1.0?** Config and ledger moved to
 > `~/Library/Application Support/beli-tool/`. Copy your old `config.toml` and
@@ -48,15 +88,20 @@ Pushing a `v*` tag builds and publishes it via GitHub Actions (`.github/workflow
 
 ## Each run
 
-1. Export Google Takeout → "Maps (your places)"; unzip the `Saved/*.csv` files
-   into `~/Library/Application Support/beli-tool/inbox/`.
-2. `beli-tool run`
-3. Open the printed `http://<ip>:8000/?t=<token>` URL on your phone (same Wi-Fi).
-   The token in the URL keeps others on the network out; open the whole URL.
-4. Rank each Been place (😍/😐/😞), tap "Copy & open Beli", paste, add, then
-   tap "Added ✓". Tap through Want to Try the same way.
+1. `beli-tool run`. It asks you to sign in to Beli if you haven't for about a
+   week.
+2. The page opens in your browser. Scan the code on it to use your phone too
+   (same Wi-Fi); the two stay in step.
+3. **Check**: one card per restaurant, with all your photos of it. Swipe right
+   (or →) if that's the place, left (or ←) if not. Left asks which nearby place it
+   was, and **Look harder** goes on to what you'd saved on Beli around then.
+   **Not food** drops the photos for good; no other answer does. To take only some
+   photos off a card, check them first, then say **Not food** or **Somewhere else**.
+4. **Rank**: type a review of a confirmed place, easiest on the laptop. It's kept
+   on your Mac, also after you've ranked the place (see **Done**). On the
+   phone, **Rank in Beli** opens Beli with your review copied, ready to paste.
+   Beli gives some places a direct link; for the rest the name is copied first,
+   for its search, and the review is one more tap. **Undo** if you didn't get to it.
 
-**Rescan** (top right) re-reads photos and CSVs in place: no need to quit and
-reopen after dropping in a new export. Cached lookups make it cheap.
-
-The final tap into Beli is manual by design (Beli has no import/API).
+**Rescan** (top right) re-reads your photos and Beli lists in place: no need to
+quit and reopen. Cached lookups make it cheap.
