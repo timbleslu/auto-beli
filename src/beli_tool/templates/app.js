@@ -75,7 +75,7 @@ export async function act(path, body, receipt){
   }
   catch(e){ toast({text:`That didn't save: ${e.message}`}); }
   finally { changes++; inFlight--; }
-  await refresh(true);
+  if(!inFlight) await refresh(true);  // else the last answer in line does it
 }
 
 /* ---- the last thing done, with a way back ---- */

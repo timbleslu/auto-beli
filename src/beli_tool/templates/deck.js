@@ -26,7 +26,7 @@ const choosing = it => it.asking || it.status === 'ambiguous';
 const hasMap = it => it.search !== 1;
 const mapKind = it => `${choosing(it)}${!it.photo_refs.length}`;
 const heights = {};  // kind of card -> how tall its map is, for a width of 360
-const mapOf = it => mapUrl(it.visit_refs[0], {...(choosing(it) && {choices:1}), height:heights[mapKind(it)]});
+const mapOf = it => mapUrl(it.map_ref ?? it.visit_refs[0], {...(choosing(it) && {choices:1}), height:heights[mapKind(it)]});
 const top = () => document.querySelector('.card.live');
 
 export const deckBusy = () => Boolean(drag || flying || sending || splitting() || viewing());
@@ -54,8 +54,19 @@ function drawMaps(cards){
     box.querySelector('img').src = mapOf(it);
   });
   // One of a new area takes a few seconds, so ask for the next few early.
-  for(const ahead of state.deck.slice(2, 6)) if(hasMap(ahead) && heights[mapKind(ahead)]) new Image().src = mapOf(ahead);
+  // One at a time: a browser has few connections, and answers need one too.
+  clearTimeout(waiting);
+  waiting = setTimeout(fetchMaps, 300, state.deck.slice(2, 6).filter(it => hasMap(it) && heights[mapKind(it)]).map(mapOf));
 }
+let waiting = 0;
+function fetchMaps([url, ...rest]){
+  if(!url || fetched.has(url)) return url && fetchMaps(rest);
+  fetched.add(url);
+  const img = new Image();
+  img.onload = img.onerror = () => fetchMaps(rest);
+  img.src = url;
+}
+const fetched = new Set();
 
 // Each button says what it leads to. Only "Not food" gives photos up.
 function answers(it){

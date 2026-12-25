@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
+from beli_tool import pipeline
 from beli_tool.clustering import PhotoPoint
 from beli_tool.ledger import Ledger
 from beli_tool.matcher import Save
@@ -274,3 +275,25 @@ def test_an_old_answer_that_may_have_been_a_ranked_place_is_asked_again():
     saves = [_saved("Ranked", 0, None, ranked=True), _saved("New", 5, None)]
     [card] = _cards(_app([VISIT], Map(), saves, ledger))
     assert card["search"] == 0 and sorted(_choices(card)) == ["New", "Ranked"]
+
+
+def test_a_split_that_arrives_after_the_answer_still_gets_its_card():
+    """The page doesn't wait for one before sending the other."""
+    app = _app([_meal((2026, 4, 1), "a", "b")], Map(Lilia=0, Gelato=40))
+    app.post("/api/confirm", json={"place_id": "Lilia", "name": "Lilia", "visit_refs": ["b"], "photo_refs": ["b"]})
+    app.post("/api/split", json={"photo_refs": ["a"], "not_places": ["Lilia"]})
+    [card] = _cards(app)
+    assert card["name"] == "Gelato" and card["photo_refs"] == ["a"]
+
+
+def test_an_unclear_visit_is_only_compared_with_ones_that_share_an_option(monkeypatch):
+    """Comparing each with all others took seconds in a big library, on every split."""
+    n = 200
+    visits = [_meal((2026, 4, 1), f"p{i}", metres=1000 * i + 15) for i in range(n)]
+    places = Map(**{f"{side}{i}": 1000 * i + at for i in range(n) for side, at in (("L", 0), ("R", 30))})
+    compared = []
+    same_spot = pipeline._same_spot
+    monkeypatch.setattr(pipeline, "_same_spot", lambda a, b: compared.append(1) or same_spot(a, b))
+    visits.append(_meal((2026, 5, 1), "again", metres=16))
+    q = build_queue([], visits, places, Ledger(":memory:"))
+    assert len(q.been) == n and len(compared) <= 2

@@ -49,13 +49,27 @@ $('check').addEventListener('click', e => {
   if(b.dataset.split === 'cancel') return endSplit();
   const {it, place} = card;
   const photo_refs = [...out];
+  takeOff(it, out);
   endSplit();
-  state.keep = it.photo_refs.find(ref => !out.has(ref));  // stays on top
   if(b.dataset.split === 'drop') return dropPhotos(photo_refs);
+  state.more++;  // the new card, until the Mac sends it
   act('/api/split', {photo_refs, not_places:place ? [place.place_id] : []},
     {text:`${countPhotos(photo_refs.length)} split off. ${photo_refs.length > 1 ? "They're" : "It's"} next.`,
      undo:{path:'/api/unsplit', body:{photo_refs}}});
 });
+
+/* Show the card without these photos right away. The Mac, which may take a moment,
+   then sends its own version of it. */
+function takeOff(it, gone){
+  const photo_refs = it.photo_refs.filter(ref => !gone.has(ref));
+  const visits = it.visits
+    .map(v => ({...v, photos:v.photos.filter(ref => !gone.has(ref))}))
+    .filter(v => v.photos.length)
+    .map(v => ({...v, ref:v.photos[0]}));  // a visit goes by its first photo
+  const left = {...it, photo_refs, visits, visit_refs:visits.map(v => v.ref), visit_date:visits[0]?.date,
+                map_ref:it.map_ref ?? it.visit_refs[0]};
+  state.deck = state.deck.flatMap(other => other !== it ? [other] : photo_refs.length ? [left] : []);
+}
 
 /* The one way photos are dropped, wherever the button is. */
 export function dropPhotos(photo_refs){

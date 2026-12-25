@@ -273,16 +273,20 @@ def _by_place(items: list[MatchedPlace]) -> list[list[MatchedPlace]]:
         else:
             unclear.append(m)
     spots: list[list[MatchedPlace]] = []
+    by_option: dict[str, list[int]] = defaultdict(list)  # which spots could be this place
     for m in sorted(unclear, key=_strength, reverse=True):
         home = next((
             places[c.place_id] for c in m.candidates
             if c.place_id in places and any(_apart(m, v) <= _SAME_SPOT_M for v in places[c.place_id])
         ), None)
         if home is None:
-            home = next((g for g in spots if _same_spot(m, g[0])), None)
+            near = {i for c in m.candidates for i in by_option[c.place_id]}
+            home = next((spots[i] for i in sorted(near) if _same_spot(m, spots[i][0])), None)
         if home is None:
             home = []
             spots.append(home)
+            for c in m.candidates:
+                by_option[c.place_id].append(len(spots) - 1)
         home.append(m)
     return list(places.values()) + spots
 
@@ -292,8 +296,6 @@ def _apart(a: MatchedPlace, b: MatchedPlace) -> float:
 
 
 def _same_spot(a: MatchedPlace, b: MatchedPlace) -> bool:
-    if abs(a.raw.lat - b.raw.lat) > 0.001:  # a quick no for nearly all pairs
-        return False
     if _apart(a, b) > _SAME_SPOT_M:
         return False
     ours, theirs = ({c.place_id for c in m.candidates} for m in (a, b))
