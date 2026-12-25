@@ -34,7 +34,7 @@ Beli**, with extra weight on places saved around the time the photos were taken.
 | Where does ranking happen? | In Beli. | Beli scores by comparing against places already ranked. A copy of that here would be a second ranking step. |
 | Want to Try | Kept, collapsed. | App-store reviews say Beli can import Google Maps pins itself, but only as Want to Try. Been is the gap. |
 | Is it a meal? | Use the labels Apple Photos already computed. | On-device metadata; no image leaves the Mac. No labels means "unknown", and unknown visits are kept. |
-| Provider | `auto`: Google with a key, OpenStreetMap without. | First run works with no setup. |
+| Where do restaurants come from? | `auto`: Google with a key, Overture Maps without. | The first run works with no setup. OpenStreetMap's public search server was tried first and timed out on a real run; it's meant for map editors, not apps. Overture is a file, so only the areas needed are downloaded, and nothing rate-limits the matching. Every visit can be matched, not 300 a run. |
 
 ## Matching
 
@@ -48,10 +48,12 @@ within 150 m):
 The top score wins outright if it leads by 0.15; otherwise the card lists the
 contenders. Saying No to a match offers the other nearby places.
 
-A place already ranked in Beli gets no bonus for that, so it can't hide a new
-place next door. It only gets the full timing bonus if Beli has a visit logged
-within a day of the photos. A visit won by a ranked place is dropped and counted;
-in a close call it's offered as "Already ranked in Beli".
+A place already ranked in Beli gets the same 0.5, plus the timing bonus if Beli
+has a visit logged within a day of the photos. A visit won by a ranked place is
+dropped and counted; in a close call it's offered as "Already ranked in Beli",
+and those cards come last. Without the 0.5, a simulated New York history (real
+places, 18 m of GPS error) asked about 95% of the visits to ranked places; with
+it, 11%, at the cost of hiding 5% of new places.
 
 Save dates come from:
 
@@ -66,6 +68,7 @@ Save dates come from:
 ## Left out, and counted on the page
 
 - Visits where Photos labelled the pictures and none of them is food, unless a
-  saved place is within 150 m.
+  place within 150 m was saved within two weeks of it.
 - Spots photographed on 15+ different days (home, work), unless saved.
 - Places already ranked in Beli.
+- Visits with nowhere to eat nearby.

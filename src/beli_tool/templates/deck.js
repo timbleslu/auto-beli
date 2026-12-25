@@ -8,6 +8,7 @@ const LEFT_OUT = {
   home: 'at a spot you photograph all the time',
   older: 'over the per-run limit',
   ranked: "at places you've already ranked",
+  no_place: 'with nowhere to eat nearby',
 };
 const SWIPE = 90;     // px that count as an answer
 const FLICK = 0.5;    // px per ms that do too

@@ -11,7 +11,6 @@ from beli_tool.models import MatchedPlace, PlaceCandidate, RawPlace
 # Photographed on this many different days = home or work, not a restaurant.
 _HOME_DAYS = 15
 _GALLERY_CAP = 6
-_BATCH = 25  # visits looked up per request, where the map provider can
 
 
 @dataclass
@@ -56,18 +55,24 @@ def build_queue(
     saved = SavedPlaces([Save(m.raw, m.match) for m in wanted + q.review] + list(beli))
     handled = ledger.handled_ids("been")
     fresh = [r for r in photo_raws if not any(visit_id(ref) in handled for ref in r.photo_refs)]
-    visits, q.left_out = select_visits(fresh, saved, max_visits)
+    # The cap is there to bound lookups that cost money.
+    local = getattr(client, "local", False)
+    visits, q.left_out = select_visits(fresh, saved, None if local else max_visits)
+    if local:
+        client.prefetch_nearby([(r.lat, r.lon) for r in visits])
+        if client.problem:
+            q.notice = (
+                f"{client.problem}, so only your saved places are matched. "
+                "Check your internet connection, then tap Rescan."
+            )
     total = len(maps_places) + len(visits)
 
     been: list[MatchedPlace] = []
-    prefetch = getattr(client, "prefetch_nearby", None)
-    for i, raw in enumerate(visits):
-        if prefetch and i % _BATCH == 0:
-            prefetch([(r.lat, r.lon) for r in visits[i:i + _BATCH]])
+    for raw in visits:
         m = match_photo_cluster(raw, client, saved)
         options = [m.match] if m.match else m.candidates
         if m.status == "no_match":
-            q.review.append(m)
+            q.left_out["no_place"] = q.left_out.get("no_place", 0) + 1
         elif all(c.ranked for c in options):
             q.left_out["ranked"] = q.left_out.get("ranked", 0) + 1
         elif not (m.match and m.match.place_id in handled):
@@ -115,8 +120,10 @@ def select_visits(
     left_out = {"home": 0, "no_food": 0, "older": 0}
     for r in raws:
         food = r.food or not labels_work or r.food is None
+        # In a city there's always a saved place nearby, so without food in the
+        # photos that only counts if it was saved around then.
         by_save = any(
-            d <= 60 or s.closeness(r.visit_date) >= 0.5
+            (food and d <= 60) or s.closeness(r.visit_date) >= 0.5
             for d, s in saved.near(r.lat, r.lon) if not s.ranked
         )
         if len(days[_block(r)]) >= _HOME_DAYS and not (by_save and food):
@@ -163,8 +170,14 @@ def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
         )
         visit_refs = [m.raw.photo_ref for m in group if m.raw.photo_ref]
         cards.append(best.model_copy(update={"raw": raw, "visit_refs": visit_refs}))
-    # Saved places by strength of evidence; the rest newest first.
-    cards.sort(key=lambda m: (_strength(m), m.raw.visit_date or date.min), reverse=True)
+    # Saved places by strength of evidence, then newest first. Where a ranked
+    # place is among the options it's probably that one, so nothing's left to do.
+    cards.sort(
+        key=lambda m: (
+            _strength(m), not any(c.ranked for c in m.candidates), m.raw.visit_date or date.min
+        ),
+        reverse=True,
+    )
     return cards
 
 

@@ -17,11 +17,12 @@ How a photo becomes a suggestion:
    the card asks which one it was. If it's one you've already ranked, there's no
    card.
 
-Nearby places come from OpenStreetMap, free and with no key. Add a Google Places
-API key in `config.toml` for better coverage. Lookups are cached, and a local
+Restaurants come from [Overture Maps](https://overturemaps.org), a free public
+dataset with no key. Only the areas you've been to are downloaded, once, and
+photos are matched on your Mac, so no photo or exact location leaves it. Your
+photos go only to your phone, over your own Wi-Fi. With a Google Places API key
+in `config.toml` it asks Google instead, which does get the coordinates. A local
 SQLite ledger remembers what you've handled, so each run shows only new places.
-Your photos go only to your phone, over your own Wi-Fi; the map lookups send
-coordinates.
 
 **About the Beli connection.** Beli has no public API or export. This reads your
 lists through the private API its app uses, via

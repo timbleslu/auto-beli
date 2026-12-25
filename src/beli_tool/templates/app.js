@@ -4,13 +4,13 @@ import {$, copy, post} from './util.js';
 import {answer, deckBusy, drawDeck} from './deck.js';
 import {drawRank, rankBusy, withEdits} from './rank.js';
 
-export const state = {deck:[], rank:[], other:{}, logRatings:false, loaded:false};
+export const state = {deck:[], more:0, rank:[], other:{}, logRatings:false, loaded:false};
 let changes = 0;    // bumped by every change, so a refresh from before it is ignored
 let inFlight = 0;
 export const changed = () => { changes++; };
 
 export function draw(){
-  $('n-check').textContent = state.deck.length || '';
+  $('n-check').textContent = state.deck.length + state.more || '';
   $('n-rank').textContent = state.rank.length || '';
   drawDeck(); drawRank();
 }
@@ -42,6 +42,7 @@ export async function refresh(force = false){
     const key = it.visit_refs[0] || it.place_id;
     return {...it, key, asking: key === asking};
   });
+  state.more = q.to_check - q.been.length;  // the Mac sends the next few at a time
   state.rank = withEdits(q.to_rank);
   state.other = {review:q.review, wantToTry:q.want_to_try, leftOut:q.left_out};
   state.logRatings = q.log_ratings;

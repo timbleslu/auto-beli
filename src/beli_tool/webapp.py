@@ -111,6 +111,9 @@ def _lookup(queue: Queue, ledger: Ledger, place_id: str) -> tuple[str, date | No
     return "", None
 
 
+_DECK = 50
+
+
 def _visible(items: list[MatchedPlace], handled: set[str]) -> list[dict]:
     out = []
     for m in items:
@@ -195,13 +198,15 @@ def create_app(
     @app.get("/api/queue")
     def get_queue(_=Depends(guard)) -> dict:
         q = state["queue"]
+        been = _visible(q.been, ledger.handled_ids("been"))
         return {
             "version": __version__,
             "can_rescan": rebuild is not None,
             # Beli asks for the rating itself; ask here only if it gets logged.
             "log_ratings": obsidian_log is not None,
             "want_to_try": _visible(q.want_to_try, ledger.handled_ids()),
-            "been": _visible(q.been, ledger.handled_ids("been")),
+            "been": been[:_DECK],  # polled every few seconds, so keep it light
+            "to_check": len(been),
             "to_rank": ledger.to_rank(),
             "review": [_serialize(m) for m in q.review],
             "left_out": q.left_out,

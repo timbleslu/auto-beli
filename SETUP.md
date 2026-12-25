@@ -2,7 +2,7 @@
 
 Everything needed to go from zero to a list of places to rank. Running from
 source, you need steps 2, 5 and 7. Step 1 is only for the `.app`, steps 3 and 4
-only if you want Google's coverage instead of OpenStreetMap's, and step 6 only if
+only if you want Google's restaurant data instead of the free one, and step 6 only if
 you also save places in Google Maps.
 
 ---
@@ -43,9 +43,8 @@ the "Photos" permission. That one governs a different API and does nothing here.
 
 ## 3. Optional: a Google Places API key (with billing on)
 
-Without a key, matching runs against OpenStreetMap: free, nothing to set up, but
-it knows fewer places. Visits are looked up 25 at a time. Add a key if
-too many visits come up empty or with the wrong place.
+Without a key, restaurants come from Overture Maps: free, nothing to set up. Add
+a key only if too many visits come up empty or with the wrong place.
 
 Matching goes through **Places API (New)**. Google requires a billing account
 even for free-tier usage.
@@ -79,7 +78,7 @@ Worth setting while you're in there:
 ```toml
 # Ignore photos older than this. If unset: the month of your first Beli save.
 since = "2024-01-01"
-# Photo visits matched per run: ones near a saved place first, then newest.
+# Only with a Google key: visits looked up per run, near a saved place first.
 max_visits = 300
 ```
 
@@ -175,8 +174,9 @@ network from browsing your photos and location history. It changes every run.
 | "Beli counts N saved places but sent M" | The list is incomplete, so a few saves may not be matched, or a place you ranked may be suggested. The rest works. |
 | Phone can't load the URL | Different Wi-Fi, or the `?t=` token is missing/stale. |
 | A visit matched the wrong restaurant | Say No and pick the right one. GPS drifts indoors; the nearest food hit isn't always right. |
-| A meal is missing | See "left out" under Check once you've been through everything. No food was recognized in the photos, or it's somewhere you photograph constantly. Saving the place brings it back. |
-| Places under "Couldn't match" | No restaurant found there: a home-cooked meal, a park, a bad GPS fix. |
+| A meal is missing | See "left out" under Check once you've been through everything. No food was recognized in the photos, it's somewhere you photograph constantly, or it's beside a place you've already ranked. |
+| "Couldn't download the list of restaurants" | No internet, or the dataset is briefly unavailable. Your saved places still match. Tap Rescan to try again. |
+| Places under "Couldn't match" | On a Google Maps list, but no restaurant was found by that name. |
 
 **Still stuck? Read the log.** Every run appends to
 `~/Library/Application Support/beli-tool/beli-tool.log`: what the config was, how

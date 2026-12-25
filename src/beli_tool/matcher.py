@@ -20,7 +20,7 @@ _TIMING_BONUS = 0.8
 _HALF_LIFE_DAYS = 14
 _MAX_WINDOW_DAYS = 60  # a save dated no better than this says nothing about timing
 _CLEAR_LEAD = 0.15  # about 22 m, when nothing else separates two places
-_MAX_CHOICES = 6
+_MAX_CHOICES = 8
 _SAME_SPOT_M = 75.0  # how far apart two maps can put one place
 
 
@@ -99,10 +99,11 @@ class Save:
 
     def bonus(self, visit: date | None) -> float:
         if self.ranked:
-            # Having ranked it says nothing about this visit, unless Beli has a
-            # visit logged then. Counting it would hide new places next door.
+            # Photos by a place you've ranked are most likely from there, so
+            # don't ask again. This hides about 1 in 20 new places next door;
+            # without it nearly every ranked place comes back as a question.
             logged = visit and any(abs((visit - d).days) <= 1 for d in self.raw.visits)
-            return _TIMING_BONUS if logged else 0.0
+            return _SAVED_BONUS + _TIMING_BONUS * bool(logged)
         return _SAVED_BONUS + _TIMING_BONUS * self.closeness(visit)
 
     def days_from(self, visit: date | None) -> int | None:
@@ -152,7 +153,8 @@ class SavedPlaces:
     def near(self, lat: float, lon: float) -> list[tuple[float, Save]]:
         out = []
         for s in self._saves:
-            if s.position:
+            # The first test is only there to skip far ones cheaply (0.002° > REACH_M).
+            if s.position and abs(s.position[0] - lat) < 0.002:
                 d = haversine_m(lat, lon, *s.position)
                 if d <= REACH_M:
                     out.append((d, s))

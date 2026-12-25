@@ -60,7 +60,7 @@ def test_load_config_seeds_template_on_default_path(tmp_path, monkeypatch):
     monkeypatch.delenv("BELI_PLACES_KEY", raising=False)
     monkeypatch.setattr("beli_tool.config.DEFAULT_HOME", tmp_path / "home")
     # First run, nothing edited yet: it must work, on the free provider.
-    assert load_config().provider == "osm"
+    assert load_config().provider == "overture"
     seeded = tmp_path / "home" / "config.toml"
     assert seeded.exists()
     assert "PASTE_YOUR_KEY_HERE" in seeded.read_text()
@@ -71,7 +71,7 @@ def test_load_config_placeholder_is_not_a_key(tmp_path, monkeypatch):
     monkeypatch.delenv("BELI_PLACES_KEY", raising=False)
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text('google_places_api_key = "PASTE_YOUR_KEY_HERE"\n')
-    assert load_config(cfg_file).provider == "osm"
+    assert load_config(cfg_file).provider == "overture"
     cfg_file.write_text('provider = "google"\ngoogle_places_api_key = "PASTE_YOUR_KEY_HERE"\n')
     with pytest.raises(RuntimeError):
         load_config(cfg_file)
@@ -87,12 +87,12 @@ def test_load_config_max_visits_default_and_override(tmp_path, monkeypatch):
     assert load_config(override).max_visits == 50
 
 
-def test_load_config_provider_osm_needs_no_key(tmp_path, monkeypatch):
+def test_load_config_free_provider_needs_no_key(tmp_path, monkeypatch):
     monkeypatch.delenv("BELI_PLACES_KEY", raising=False)
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text('provider = "osm"\nsaved_dir = "/tmp/x"\n')
     cfg = load_config(cfg_file)
-    assert cfg.provider == "osm"
+    assert cfg.provider == "overture"  # "osm" is its old name
     assert cfg.api_key == ""
 
 

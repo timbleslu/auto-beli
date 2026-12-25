@@ -1,13 +1,12 @@
-# Matching provider. "auto" uses Google if there's a key below, else
-# OpenStreetMap. "google" is Places API (New) and needs a billing account;
-# "osm" is free with no key, but knows fewer places.
+# Where restaurants come from. "auto" uses Google if there's a key below, else
+# Overture Maps, which is free. "google" is Places API (New) and needs a billing
+# account.
 provider = "auto"
 google_places_api_key = "PASTE_YOUR_KEY_HERE"
 saved_dir = "~/Library/Application Support/beli-tool/inbox"
 db_path = "~/Library/Application Support/beli-tool/ledger.sqlite"
-# Cap on how many photo "visits" to match per run: ones near a saved place
-# first, then the most recent. Each visit is one lookup (billed on "google",
-# free on "osm"); raise this to process more backlog.
+# Only for "google": how many photo visits to look up (and pay for) per run.
+# Ones near a saved place go first, then the most recent.
 max_visits = 300
 # Ignore photos taken before this date. If unset, it's the month of your first
 # Beli save, or everything if you're not signed in to Beli.

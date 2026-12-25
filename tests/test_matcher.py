@@ -215,9 +215,15 @@ def test_beli_save_from_around_the_visit_beats_a_closer_place():
     assert [c.name for c in m.candidates] == ["Bedford Deli"]
 
 
-def test_ranked_place_does_not_hide_a_new_place_next_door():
+def test_photos_beside_a_ranked_place_are_taken_to_be_from_there():
     client = FakeClient(nearby=[_rec("New Spot", 5)])
-    m = match_photo_cluster(_VISIT, client, SavedPlaces([_beli("Old Haunt", 45, ranked=True)]))
+    m = match_photo_cluster(_VISIT, client, SavedPlaces([_beli("Old Haunt", 25, ranked=True)]))
+    assert m.match.name == "Old Haunt" and m.match.ranked
+
+
+def test_ranked_place_down_the_block_does_not_hide_a_new_one():
+    client = FakeClient(nearby=[_rec("New Spot", 5)])
+    m = match_photo_cluster(_VISIT, client, SavedPlaces([_beli("Old Haunt", 110, ranked=True)]))
     assert m.match.name == "New Spot"
 
 
@@ -231,4 +237,5 @@ def test_visit_logged_in_beli_settles_it():
 def test_similar_name_next_door_is_not_the_ranked_place():
     client = FakeClient(nearby=[_rec("John's Pizza", 5)])
     m = match_photo_cluster(_VISIT, client, SavedPlaces([_beli("Joe's Pizza", 40, ranked=True)]))
-    assert m.match.name == "John's Pizza" and not m.match.ranked
+    options = {c.name: c.ranked for c in [m.match, *m.candidates]}
+    assert options == {"Joe's Pizza": True, "John's Pizza": False}

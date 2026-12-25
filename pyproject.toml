@@ -11,6 +11,7 @@ dependencies = [
   # Exact, because it handles the Beli password: read a new version before moving.
   "beli-client==0.2.0",
   "segno>=1.6",
+  "pyarrow>=17",
 ]
 
 [project.optional-dependencies]

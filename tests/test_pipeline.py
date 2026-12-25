@@ -54,10 +54,10 @@ def _saved_at(lat, lon=-73.9):
     return SavedPlaces([Save(raw)])
 
 
-def test_visits_without_food_are_left_out_unless_at_a_saved_place():
+def test_visits_without_food_are_left_out():
     meal = _visit("meal", date(2026, 1, 1), food=True, lat=40.1)
     street = _visit("street", date(2026, 1, 2), food=False, lat=40.2)
-    at_save = _visit("save", date(2026, 1, 3), food=False, lat=40.3)
+    at_save = _visit("save", date(2025, 1, 3), food=True, lat=40.3)
     unlabelled = _visit("new", date(2026, 1, 4), food=None, lat=40.4)
     picked, left_out = select_visits([meal, street, at_save, unlabelled], _saved_at(40.3))
     assert [r.photo_ref for r in picked] == ["save", "new", "meal"]  # saved first, then newest
@@ -147,15 +147,44 @@ def test_ranking_in_beli_clears_the_place_from_the_rank_list():
     assert [c["name"] for c in led.to_rank()] == ["Dhamaka"]
 
 
-def test_visits_are_looked_up_in_batches():
-    class Batching(FakeClient):
-        batches = []
+class LocalClient(FakeClient):
+    """Everything is on this Mac, so nothing is capped."""
 
-        def prefetch_nearby(self, points):
-            self.batches.append(points)
+    local = True
+    problem = None
 
-    client = Batching()
-    raws = [RawPlace(source="photos", lat=10.0 + i, lon=-73.9, visit_date=date(2026, 1, 1),
-                     photo_ref=str(i), photo_refs=[str(i)], food=True) for i in range(60)]
-    build_queue([], raws, client, Ledger(":memory:"))
-    assert [len(b) for b in client.batches] == [25, 25, 10]
+    def prefetch_nearby(self, points):
+        self.points = points
+
+
+def test_every_visit_is_matched_when_lookups_are_free():
+    client = LocalClient()
+    raws = [_visit(str(i), date(2026, 1, 1), food=True, lat=10.0 + i) for i in range(5)]
+    q = build_queue([], raws, client, Ledger(":memory:"), max_visits=2)
+    assert len(client.points) == 5 and "older" not in q.left_out
+
+
+def test_saved_places_still_match_when_restaurants_cannot_be_downloaded():
+    class Offline(LocalClient):
+        problem = "Couldn't download the list of restaurants"
+
+        def nearby_food(self, lat, lon, radius_m=60):
+            return []
+
+    save = _beli_save("Lilia", ranked=False)
+    at_save = _visit("a", date(2026, 1, 1), food=True, lat=save.position[0], lon=save.position[1])
+    elsewhere = _visit("b", date(2026, 1, 2), food=True, lat=10.0)
+    q = build_queue([], [at_save, elsewhere], Offline(), Ledger(":memory:"), beli=[save])
+    assert [m.match.name for m in q.been] == ["Lilia"]
+    assert "only your saved places" in q.notice
+
+
+def test_a_saved_place_nearby_needs_food_or_a_recent_save():
+    raw = RawPlace(source="beli", name="Saved", lat=40.3, lon=-73.9,
+                   saved_from=date(2026, 1, 1), saved_to=date(2026, 1, 1))
+    saved = SavedPlaces([Save(raw)])
+    meal = _visit("meal", date(2024, 5, 1), food=True, lat=40.3)
+    walk_by = _visit("walk", date(2024, 6, 1), food=False, lat=40.3)
+    just_saved = _visit("soon", date(2026, 1, 4), food=False, lat=40.3)
+    picked, left_out = select_visits([meal, walk_by, just_saved], saved)
+    assert {r.photo_ref for r in picked} == {"meal", "soon"} and left_out == {"no_food": 1}

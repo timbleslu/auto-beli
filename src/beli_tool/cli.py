@@ -21,6 +21,7 @@ from beli_tool.maps_collector import collect_maps
 from beli_tool.matcher import Save
 from beli_tool.obsidian_log import ObsidianLog
 from beli_tool.osm_client import OsmClient
+from beli_tool.overture_client import OvertureClient
 from beli_tool.photos_collector import collect_photos
 from beli_tool.photos_source import OsxPhotosSource
 from beli_tool.pipeline import Queue, build_queue
@@ -33,10 +34,11 @@ log = logging.getLogger(__name__)
 
 
 _LEFT_OUT = {
-    "no_food": "no food in the photos, and not at a saved place",
+    "no_food": "no food in the photos",
     "home": "a spot you photograph all the time, like home or work",
     "older": "over the max_visits limit in config.toml",
     "ranked": "already ranked in Beli",
+    "no_place": "nowhere to eat nearby",
 }
 
 
@@ -89,8 +91,10 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
     photo_raws = collect_photos(photo_source, since)
     print(f"\r  {len(photo_raws)} photo visit(s) found.", flush=True)
 
-    provider_name = "OpenStreetMap" if cfg.provider == "osm" else "Google Places"
-    print(f"Matching with {provider_name}…", flush=True)
+    if cfg.provider == "google":
+        print("Matching with Google Places…", flush=True)
+    else:
+        print("Matching. New areas are downloaded first, which can take a minute…", flush=True)
     log.info(
         "scan: %d in Beli (%d ranked), %d in Google Maps, %d photo visit(s)%s",
         len(beli),
@@ -108,18 +112,16 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
         max_visits=cfg.max_visits,
         beli=beli,
     )
-    queue.notice = notice
+    queue.notice = " ".join(n for n in (notice, queue.notice) if n) or None
     print(flush=True)
     for reason, n in queue.left_out.items():
         print(f"  Left out {n} visit(s): {_LEFT_OUT[reason]}.", flush=True)
     hits = getattr(client, "hits", 0)
     if hits:
         print(f"  {hits} lookup(s) served from cache — no API charge.", flush=True)
-    print(
-        f"Ready: {len(queue.been)} to check, {len(ledger.to_rank())} waiting to be ranked, "
-        f"{len(queue.review)} unmatched.",
-        flush=True,
-    )
+    if queue.notice and queue.notice != notice:
+        print(f"  {queue.notice}", flush=True)
+    print(f"Ready: {len(queue.been)} to check, {len(ledger.to_rank())} waiting to be ranked.", flush=True)
     log.info(
         "ready: %d to rank, %d to try, %d unmatched, left out %s (%d cached, %d new lookups)",
         len(queue.been),
@@ -140,10 +142,12 @@ def build_app_from_config(
     )
     if client is None:
         cache = PlacesCache(cfg.db_path)
-        if cfg.provider == "osm":
-            client = OsmClient(cache=cache)
-        else:
+        if cfg.provider == "google":
             client = PlacesClient(cfg.api_key, cache=cache)
+        else:
+            client = OvertureClient(
+                cfg.db_path.with_name("restaurants.sqlite"), names=OsmClient(cache=cache)
+            )
     ledger = Ledger(cfg.db_path)
     account = account or BeliAccount(cfg.db_path.parent)
 

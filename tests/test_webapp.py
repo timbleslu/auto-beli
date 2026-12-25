@@ -330,3 +330,15 @@ def test_page_files_and_qr_code_need_the_token():
     assert {client.get(p).status_code for p in paths} == {200}
     assert client.get("/assets/index.html").status_code == 404
     assert "svg" in client.get("/api/qr").headers["content-type"]
+
+
+def test_a_long_deck_is_sent_a_few_cards_at_a_time():
+    cards = [_queue().been[0].model_copy(deep=True) for _ in range(120)]
+    for i, m in enumerate(cards):
+        m.match.place_id, m.visit_refs = f"p{i}", [f"v{i}"]
+    client = TestClient(create_app(Queue(been=cards), Ledger(":memory:")))
+    data = client.get("/api/queue").json()
+    assert (len(data["been"]), data["to_check"]) == (50, 120)
+    client.post("/api/confirm", json={**_LILIA, "place_id": "p0", "visit_refs": ["v0"]})
+    data = client.get("/api/queue").json()
+    assert (len(data["been"]), data["to_check"], data["been"][-1]["place_id"]) == (50, 119, "p50")
