@@ -54,7 +54,7 @@ needed: [`uv`](https://docs.astral.sh/uv/) downloads its own.
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
-~/.local/bin/uv tool install --python 3.13 https://github.com/timbleslu/auto-beli/archive/refs/heads/claude/gracious-fermi-jq9j3a.zip
+~/.local/bin/uv tool install --python 3.13 https://github.com/timbleslu/auto-beli/archive/refs/heads/main.zip
 ```
 
 Then `~/.local/bin/beli-tool run`. To update, run the second line again with
