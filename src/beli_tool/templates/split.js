@@ -1,6 +1,7 @@
-/* Split: choose which photos stay on this card. The others get a card of their own. */
+/* Choose which photos stay on this card. The others get a card of their own, or are
+   dropped for good. */
 import {act, draw, state} from './app.js';
-import {$, esc, facts, photoUrl} from './util.js';
+import {$, esc, facts, photoUrl, countPhotos} from './util.js';
 
 let card = null;
 let out = new Set();  // photos that aren't from here
@@ -12,18 +13,22 @@ export function startSplit(it, place){  // place: what the card suggests, null i
   out = new Set();
   $('check').innerHTML = `<div class="stack"><article class="card pick"><div class="text">
       <h2>${place ? `Which photos are from ${esc(place.name)}?` : 'Which photos go together?'}</h2>
-      <p>Click the ones that are from somewhere else. They get a card of their own.</p></div>
+      <p>Click the ones that ${place ? "aren't" : "don't"}. Click a date for all of that day's.</p></div>
     ${it.visits.filter(v => v.photos.length).map(v => `<button class="day" data-day="${esc(v.ref)}">${facts(v.date)}</button>
       <div class="grid">${v.photos.map(ref => `<button data-pic="${esc(ref)}" aria-pressed="true"><img alt="" loading="lazy" src="${photoUrl(ref, 'medium')}"></button>`).join('')}</div>`).join('')}
     </article></div>
-    <div class="answer"><button class="btn" data-split="cancel">Cancel</button><button class="btn primary" data-split="save"></button></div>`;
+    <div class="answer"><button class="btn" data-split="cancel">Cancel</button><button class="btn" data-split="drop"></button><button class="btn primary" data-split="save"></button></div>`;
   mark();
 }
 function mark(){
   $('check').querySelectorAll('[data-pic]').forEach(b => b.setAttribute('aria-pressed', !out.has(b.dataset.pic)));
   const save = $('check').querySelector('[data-split=save]');
-  save.textContent = out.size ? `Split off ${out.size}` : 'Split off';
+  const drop = $('check').querySelector('[data-split=drop]');
+  const some = out.size ? countPhotos(out.size) : 'photos';
+  save.innerHTML = `Another place<small>Give ${some} ${out.size === 1 ? 'its' : 'their'} own card</small>`;
+  drop.innerHTML = `Not food<small>Drop ${some} for good</small>`;
   save.disabled = !out.size || out.size === card.it.photo_refs.length;
+  drop.disabled = !out.size;
 }
 export function endSplit(){ card = null; draw(true); }
 
@@ -42,13 +47,19 @@ $('check').addEventListener('click', e => {
     return mark();
   }
   if(b.dataset.split === 'cancel') return endSplit();
-  if(b.dataset.split === 'save'){
-    const {it, place} = card;
-    const photo_refs = [...out];
-    state.keep = it.photo_refs.find(ref => !out.has(ref));  // stays on top
-    card = null;
-    act('/api/split', {photo_refs, not_places:place ? [place.place_id] : []},
-      {text:`${photo_refs.length} photo${photo_refs.length > 1 ? 's' : ''} split off. They're next.`,
-       undo:{path:'/api/unsplit', body:{photo_refs}}});
-  }
+  const {it, place} = card;
+  const photo_refs = [...out];
+  endSplit();
+  state.keep = it.photo_refs.find(ref => !out.has(ref));  // stays on top
+  if(b.dataset.split === 'drop') return dropPhotos(photo_refs);
+  act('/api/split', {photo_refs, not_places:place ? [place.place_id] : []},
+    {text:`${countPhotos(photo_refs.length)} split off. ${photo_refs.length > 1 ? "They're" : "It's"} next.`,
+     undo:{path:'/api/unsplit', body:{photo_refs}}});
 });
+
+/* The one way photos are dropped, wherever the button is. */
+export function dropPhotos(photo_refs){
+  const n = photo_refs.length;
+  act('/api/drop', {photo_refs}, {text:`Dropped ${countPhotos(n)}. Won't ask about ${n > 1 ? 'them' : 'it'} again.`,
+    undo:{path:'/api/undrop', body:{photo_refs}}});
+}

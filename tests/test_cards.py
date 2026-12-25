@@ -226,3 +226,51 @@ def test_a_place_already_done_is_marked_rather_than_offered_again():
     _none(app, _cards(app)[0])
     done = next(c for c in _cards(app)[0]["candidates"] if c["name"] == "Before")
     assert done["ranked"] and done["why"] == "Already done"
+
+
+# ---- not food, and what older versions dropped ----
+
+
+def test_dropping_some_photos_keeps_the_rest_and_undo_puts_them_back():
+    ledger, visits = Ledger(":memory:"), [_meal((2026, 4, 1), "menu", "dinner"), _meal((2026, 5, 1), "again")]
+    app = _app(visits, Map(Lilia=0), ledger=ledger)
+    app.post("/api/drop", json={"photo_refs": ["menu"]})
+    assert _photos(_cards(app)) == [["again", "dinner"]]
+    assert _photos(_cards(_app(visits, Map(Lilia=0), ledger=ledger))) == [["again", "dinner"]]  # after a restart
+    app.post("/api/undrop", json={"photo_refs": ["menu"]})
+    assert _photos(_cards(app)) == [["again", "dinner", "menu"]]
+
+
+def test_photos_dropped_from_couldnt_place_are_gone_until_undone():
+    ledger = Ledger(":memory:")
+    app = _app([VISIT], Map(Lilia=0), ledger=ledger)
+    assert _none(app, _cards(app)[0]) == 0
+    app.post("/api/drop", json={"photo_refs": ["a", "b"]})
+    data = _app([VISIT], Map(Lilia=0), ledger=ledger).get("/api/queue").json()
+    assert data["unplaced"] == data["been"] == []
+    app.post("/api/undrop", json={"photo_refs": ["a", "b"]})
+    assert [u["photo_refs"] for u in app.get("/api/queue").json()["unplaced"]] == [["a", "b"]]
+
+
+def test_an_old_none_of_these_comes_back_once_at_the_next_search():
+    ledger = Ledger(":memory:")
+    ledger.conn.execute("PRAGMA user_version = 0")  # made by an older version
+    snack = _meal((2026, 3, 1), "s", metres=20_000)
+    ledger.mark_dismissed("visit:a", "", "been")
+    ledger.mark_dismissed("visit:s", "Not food", "been")
+    places = Map(Lilia=0, Diner=400, Kiosk=20_000)
+    app = _app([VISIT, snack], places, SAVES, ledger)
+    [card] = _cards(app)
+    assert card["search"] == 1 and _choices(card)[0] == "Before"
+
+    ledger.mark_dismissed("visit:a", "", "been")
+    assert _cards(_app([VISIT, snack], places, SAVES, ledger)) == []
+
+
+def test_an_old_answer_that_may_have_been_a_ranked_place_is_asked_again():
+    ledger = Ledger(":memory:")
+    ledger.conn.execute("PRAGMA user_version = 0")
+    ledger.mark_dismissed("visit:a", "", "been")
+    saves = [_saved("Ranked", 0, None, ranked=True), _saved("New", 5, None)]
+    [card] = _cards(_app([VISIT], Map(), saves, ledger))
+    assert card["search"] == 0 and sorted(_choices(card)) == ["New", "Ranked"]

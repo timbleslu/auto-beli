@@ -34,6 +34,8 @@ class Ledger:
         self._lock = threading.Lock()
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         with self._lock:
+            if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'handled'").fetchone():
+                self.conn.execute("PRAGMA user_version = 1")  # new, so no old_nones()
             self.conn.execute(
                 """CREATE TABLE IF NOT EXISTS handled (
                     place_id TEXT PRIMARY KEY,
@@ -66,6 +68,26 @@ class Ledger:
                     n INTEGER PRIMARY KEY, photo TEXT, label TEXT, not_places TEXT, search INTEGER
                 )"""
             )
+            self.conn.commit()
+
+    def old_nones(self) -> set[str]:
+        """Visits answered "None of these" before that led to a wider search, when
+        it dropped the photos. Empty once they've been brought back."""
+        with self._lock:
+            if self.conn.execute("PRAGMA user_version").fetchone()[0] >= 1:
+                return set()
+            rows = self.conn.execute(
+                """SELECT place_id FROM handled
+                   WHERE place_id LIKE 'visit:%' AND place_id NOT LIKE 'visit:stay:%'
+                     AND action = 'dismissed' AND name = ''
+                     AND substr(place_id, 7) NOT IN (SELECT photo FROM splits WHERE search > 0)"""
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    def bring_back(self, visits: list[str]) -> None:
+        with self._lock:
+            self.conn.executemany("DELETE FROM handled WHERE place_id = ?", [(v,) for v in visits])
+            self.conn.execute("PRAGMA user_version = 1")
             self.conn.commit()
 
     def split(self, photos: list[str], not_places: list[str] = (), search: int = 0) -> None:

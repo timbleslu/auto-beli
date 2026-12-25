@@ -78,6 +78,11 @@ offered too, as picking it settles the photos. In Couldn't place the user can se
 by name (saves, then downloaded restaurants within 25 km, or the name as typed), have
 the photos asked about again, or drop them.
 
+Only "Not food" drops photos for good, for the whole card or for photos picked in
+Split. Before 0.13.0 "None of these" did too. Those visits come back once, at search
+1, with the places that were turned down left out. Where one of the options was a
+ranked place they start over, since picking that was stored the same way.
+
 A place already ranked in Beli gets the same 0.5, plus the timing bonus if Beli
 has a visit logged within a day of the photos. A visit won by a ranked place is
 dropped and counted; in a close call it's offered as "Already ranked in Beli",

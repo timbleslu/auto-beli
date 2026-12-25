@@ -7,6 +7,8 @@ export const photoUrl = (ref, size = 'small') => `/api/photo/${encodeURIComponen
 
 export const mapUrl = (ref, options) => `/api/map?${new URLSearchParams({ref, ...options})}`;
 
+export const countPhotos = n => `${n} photo${n === 1 ? '' : 's'}`;
+
 export function facts(visitDate, address){
   const day = visitDate && new Date(visitDate + 'T12:00')
     .toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'});

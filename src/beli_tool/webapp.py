@@ -367,6 +367,22 @@ def create_app(
         deal()
         return {"ok": True}
 
+    @app.post("/api/drop")
+    def drop(req: SplitReq, _=Depends(guard)) -> dict:
+        """Not food: never ask about these photos again."""
+        ledger.split(req.photo_refs)  # so that the rest of their visit stays
+        for ref in req.photo_refs:
+            ledger.mark_dismissed(visit_id(ref), "Not food", "been")
+        deal()
+        log.info("dropped %d photo(s)", len(req.photo_refs))
+        return {"ok": True}
+
+    @app.post("/api/undrop")
+    def undrop(req: SplitReq, _=Depends(guard)) -> dict:
+        for ref in req.photo_refs:
+            ledger.undo(visit_id(ref))
+        return unsplit(req)
+
     @app.post("/api/ask-again")
     def ask_again(req: SplitReq, _=Depends(guard)) -> dict:
         ledger.put_back(req.photo_refs)

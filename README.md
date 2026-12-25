@@ -95,7 +95,8 @@ Pushing a `v*` tag builds and publishes it via GitHub Actions (`.github/workflow
 3. **Check**: one card per restaurant, with all your photos of it. Swipe right
    (or →) if that's the place, left (or ←) if not. Left asks which nearby place it
    was, and **None of these** goes on to what you'd saved on Beli around then.
-   **Split photos** if they're from two places. **Not food** drops them.
+   **Not food** drops the photos for good; no other answer does. **Split or drop
+   some photos** does it for part of a card.
 4. **Rank**: type a review of a confirmed place, easiest on the laptop. It's kept
    on your Mac, also after you've ranked the place (see **Done**). On the
    phone, **Rank in Beli** opens Beli with your review copied, ready to paste.

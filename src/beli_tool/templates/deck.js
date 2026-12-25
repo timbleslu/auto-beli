@@ -1,8 +1,8 @@
 /* Check: one visit at a time. Right (or →) = yes, that's the place. Left (or ←)
    = no; if other places were nearby, it asks which one it was. */
 import {act, draw, show, state, toast} from './app.js';
-import {splitting, startSplit} from './split.js';
-import {$, esc, facts, mapUrl, photoUrl} from './util.js';
+import {dropPhotos, splitting, startSplit} from './split.js';
+import {$, esc, facts, mapUrl, photoUrl, countPhotos} from './util.js';
 import {view, viewing} from './viewer.js';
 
 const LEFT_OUT = {
@@ -57,12 +57,17 @@ function drawMaps(cards){
   for(const ahead of state.deck.slice(2, 6)) if(hasMap(ahead) && heights[mapKind(ahead)]) new Image().src = mapOf(ahead);
 }
 
+// Each button says what it leads to. Only "Not food" gives photos up.
 function answers(it){
-  const notFood = it.photo_refs.length ? '<button class="btn" data-answer="not-food">Not food <kbd>F</kbd></button>' : '';
+  const n = it.photo_refs.length;
+  const button = (look, data, label, key, hint) =>
+    `<button class="btn ${look}" ${data}>${label}${key ? ` <kbd>${key}</kbd>` : ''}<small>${hint}</small></button>`;
+  const notFood = n ? button('', 'data-answer="not-food"', 'Not food', 'F', `Drop ${countPhotos(n)} for good`) : '';
+  const further = n ? 'Look further' : "Don't ask again";
   return `<div class="answer">${choosing(it)
-    ? `${notFood}<button class="btn" data-choice="none">${it.search === 2 ? 'Still no' : 'None of these'} <kbd>0</kbd></button>`
-    : `<button class="btn" data-answer="no">← No</button>${notFood}
-       <button class="btn primary" data-answer="yes">Yes →</button>`}</div>`;
+    ? notFood + button('', 'data-choice="none"', it.search === 2 ? 'Still no' : 'None of these', '0', it.search === 2 ? 'Decide later' : further)
+    : button('', 'data-answer="no"', '← No', '', it.candidates.length ? 'See other places' : further) + notFood
+      + button('primary', 'data-answer="yes"', 'Yes →', '', 'Add to Rank')}</div>`;
 }
 
 function card(it, live = false){
@@ -75,7 +80,7 @@ function card(it, live = false){
     <span class="stamp yes">Yes</span><span class="stamp no">No</span></div>`;
   const more = it.visits.length - 1;
   const day = `<p class="muted">${facts(it.visit_date)}${more > 0 ? ` and ${more} more visit${more > 1 ? 's' : ''}` : ''}</p>`;
-  const split = refs.length > 1 ? `<p>${it.mixed ? 'From two places? ' : ''}<button class="link" data-do="split">Split photos</button></p>` : '';
+  const split = refs.length > 1 ? `<p>${it.mixed ? 'From two places? ' : ''}<button class="link" data-do="split">Split or drop some photos</button></p>` : '';
   if(choosing(it)) return `<article class="card choosing">${photo}<div class="side">
     <div class="text"><h2>${it.search === 1 ? 'Saved around then?' : 'Which one was it?'}</h2>
       ${it.search === 2 ? '<p>A wider search this time.</p>' : ''}${day}${split}</div>${refs.length && hasMap(it) ? map : ''}
@@ -120,15 +125,8 @@ export function answer(yes){
 export function notFood(){
   const it = state.deck[0];
   if(!it || deckBusy() || !it.photo_refs.length) return;
-  const text = "Not food. Won't ask about these photos again.";
-  if(it.visit_refs.length > 1){  // only the visit on screen; the Mac sends back the others
-    const shown = document.querySelector('.stack .card:last-child .photo').dataset.at;
-    const {ref} = it.visits.find(v => v.photos.includes(it.photo_refs[shown]));
-    const body = {visit_refs:[ref], bucket:'been', name:'Not food'};
-    return act('/api/skip', body, {text, undo:{path:'/api/undo', body}});
-  }
-  if(choosing(it)) return dismiss(it, text, 'Not food');
-  leave(-1, () => dismiss(it, text, 'Not food'));
+  const drop = () => { done(it); dropPhotos(it.photo_refs); };
+  if(choosing(it)) drop(); else leave(-1, drop);
 }
 function confirm(it, place){
   const {place_id, name, address, link, lat, lon} = place;
@@ -178,7 +176,7 @@ function choose(which){
   const it = state.deck[0];
   if(which === 'none') return it.photo_refs.length ? none(it) : dismiss(it, "Won't ask about that day again.");
   const place = it.candidates[which];
-  if(place.ranked) return dismiss(it, `${place.name} is already ranked.`);
+  if(place.ranked) return dismiss(it, `${place.name} is already ranked.`, place.name);
   confirm(it, place);
 }
 

@@ -67,7 +67,8 @@ def build_queue(
 
     # Every save counts as evidence, resolved or not, handled or not.
     saved = SavedPlaces([Save(m.raw, m.match) for m in wanted + q.review] + list(beli))
-    handled = ledger.handled_ids("been")
+    nones = ledger.old_nones()
+    handled = ledger.handled_ids("been") - nones
     splits = ledger.splits()
     fresh = [
         r for whole in photo_raws for r in split_visit(whole, splits)
@@ -129,6 +130,10 @@ def build_queue(
         q.left_out = {why: n for why, n in left_out.items() if n}
 
     deal()
+    if not (local and client.problem):
+        _bring_back(ledger, q.been, nones)
+        if nones:
+            deal()
     q.deal = deal
     q.find = lambda text, raw: find_by_name(text, raw, client, saved)
 
@@ -142,6 +147,19 @@ def build_queue(
             skip.add(m.match.place_id)  # the same place can be on two lists
         q.want_to_try.append(m)
     return q
+
+
+def _bring_back(ledger: Ledger, cards: list[MatchedPlace], nones: set[str]) -> None:
+    """Go on from an old "None of these" where the new one would: with the next search."""
+    back = []
+    for card in cards:
+        visits = [v for v in card.visits if visit_id(v.raw.photo_ref) in nones]
+        shown = [c for c in [card.match, *card.candidates] if c]
+        # Picking a ranked place was stored the same way, so then ask that again.
+        if visits and not any(c.ranked for c in shown):
+            ledger.split([ref for v in visits for ref in v.raw.photo_refs], [c.place_id for c in shown], 1)
+        back += [visit_id(v.raw.photo_ref) for v in visits]
+    ledger.bring_back(back)
 
 
 def _settle_ranked(ledger: Ledger, beli: list[Save]) -> None:

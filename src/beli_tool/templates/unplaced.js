@@ -1,7 +1,8 @@
 /* Couldn't place: photos that even the widest search had no restaurant for. Find it
    by name, have them asked about again, or drop them. */
 import {act, state} from './app.js';
-import {esc, facts, photoUrl} from './util.js';
+import {dropPhotos} from './split.js';
+import {esc, facts, photoUrl, countPhotos} from './util.js';
 import {view} from './viewer.js';
 
 // Kept between redraws, so that it stays open and keeps what was typed.
@@ -25,13 +26,12 @@ export function drawUnplaced(){
 }
 function newRow(u){
   const row = document.createElement('article');
-  const n = u.photo_refs.length;
   row.className = 'place';
   row.innerHTML = `<img alt="Your photos" src="${photoUrl(u.photo_refs[0], 'medium')}">
-    <div><h2>${facts(u.visit_date) || 'No date'}</h2><p class="muted">${n} photo${n > 1 ? 's' : ''}</p></div>
+    <div><h2>${facts(u.visit_date) || 'No date'}</h2><p class="muted">${countPhotos(u.photo_refs.length)}</p></div>
     <input type="search" placeholder="Search by restaurant name" aria-label="Search by restaurant name" autocomplete="off">
     <div class="choices"></div>
-    <div class="answer"><button class="btn quiet" data-do="again">Put back in Check</button><button class="btn quiet" data-do="drop">Drop for good</button></div>`;
+    <div class="answer"><button class="btn quiet" data-do="again">Put back in Check</button><button class="btn quiet" data-do="drop">Not food, drop for good</button></div>`;
   return row;
 }
 async function search(row, text){
@@ -55,12 +55,14 @@ box.addEventListener('click', e => {
   if(e.target.matches('.place > img')) return view(photo_refs, 0);
   const {do:what, pick} = e.target.closest('button')?.dataset ?? {};
   if(what === 'again') return act('/api/ask-again', {photo_refs}, {text:'Back in Check, from the start.'});
-  const ids = {visit_refs, bucket:'been', name:''};
-  if(what === 'drop') return act('/api/skip', ids, {text:"Dropped. Won't ask about these photos again.", undo:{path:'/api/undo', body:ids}});
+  if(what === 'drop') return dropPhotos(photo_refs);
   if(!pick) return;
   const name = row.querySelector('input').value.trim();
   const place = pick === 'typed' ? {place_id:`typed:${name.toLowerCase()}`, name, address:'', link:null, lat, lon} : row.found[pick];
-  if(place.ranked) return act('/api/skip', ids, {text:`${place.name} is already ranked.`, undo:{path:'/api/undo', body:ids}});
+  if(place.ranked){
+    const ids = {visit_refs, bucket:'been', name:place.name};
+    return act('/api/skip', ids, {text:`${place.name} is already ranked.`, undo:{path:'/api/undo', body:ids}});
+  }
   act('/api/confirm', {place_id:place.place_id, name:place.name, address:place.address, link:place.link,
     lat:place.lat, lon:place.lon, visit_date, photo_refs, visit_refs},
     {text:`${place.name} is ready to rank.`, undo:{path:'/api/undo', body:{place_id:place.place_id, visit_refs}}});

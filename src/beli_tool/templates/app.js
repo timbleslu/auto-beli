@@ -2,7 +2,7 @@
    list each draw themselves; every change goes through act(). */
 import {$, copy, post} from './util.js';
 import {answer, deckBusy, drawDeck, notFood, pressNumber, split} from './deck.js';
-import {splitting} from './split.js';
+import {endSplit, splitting} from './split.js';
 import {viewing} from './viewer.js';
 import {drawRank, rankBusy, withEdits} from './rank.js';
 
@@ -117,6 +117,7 @@ async function rescan(){
 $('rescan').onclick = rescan;
 document.querySelectorAll('[data-view-to]').forEach(b => b.onclick = () => show(b.dataset.viewTo));
 document.addEventListener('keydown', e => {
+  if(splitting() && !viewing() && e.key === 'Escape') return endSplit();
   if(viewing() || splitting() || e.target.matches('textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
   if(e.key === 'ArrowRight') answer(true);
   else if(e.key === 'ArrowLeft') answer(false);
