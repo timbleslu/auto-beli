@@ -226,3 +226,26 @@ def test_login_does_not_ask_again_while_signed_in(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr("builtins.input", lambda _: (_ for _ in ()).throw(AssertionError("asked")))
     cli.login(account)
     assert "1 ranked places" in capsys.readouterr().out
+
+
+def test_trouble_with_optional_reads_does_not_cost_the_main_lists(tmp_path):
+    # The extra types are guesses, so any answer to them has to be survivable.
+    server = FakeBeli()
+    server.scores = [{"unexpected": "shape"}]
+    server.other["/api/get-ranking/", "COF"] = [{"unexpected": "shape"}]
+    server.other["/api/get-bookmark/", "DES"] = [{"unexpected": "shape"}]
+    saves, notice = _account(tmp_path, server).places()
+    assert notice is None and len(saves) == 3
+
+
+def test_a_type_only_the_scores_mention_may_be_refused(tmp_path):
+    class Refuses(FakeBeli):
+        def __call__(self, request):
+            if request.url.params.get("category") == "ODD":
+                return httpx.Response(400, json={"detail": "bad category"})
+            return super().__call__(request)
+
+    server = Refuses()
+    server.scores = [{"business_id": 7, "value": 9.0, "category": "ODD"}]
+    saves, notice = _account(tmp_path, server).places()
+    assert notice is None and len(saves) == 3

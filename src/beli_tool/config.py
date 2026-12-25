@@ -22,8 +22,8 @@ db_path = "{home}/ledger.sqlite"
 # first, then the most recent. Each visit is one lookup (billed on "google",
 # free on "osm"); raise this to process more backlog.
 max_visits = 300
-# Ignore photos taken before this date. Without it every run walks your
-# entire Photos history.
+# Ignore photos taken before this date. If unset, it's the month of your first
+# Beli save, or everything if you're not signed in to Beli.
 # since = "2024-01-01"
 # Optional: mirror every place you add into an Obsidian note, as a running
 # history. The note is created on first write. Leave unset to skip entirely.

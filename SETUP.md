@@ -77,7 +77,7 @@ Open `~/Library/Application Support/beli-tool/config.toml` and replace
 Worth setting while you're in there:
 
 ```toml
-# Ignore photos older than this. Without it, every run walks your whole library.
+# Ignore photos older than this. If unset: the month of your first Beli save.
 since = "2024-01-01"
 # Photo visits matched per run: ones near a saved place first, then newest.
 max_visits = 300

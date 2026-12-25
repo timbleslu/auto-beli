@@ -7,7 +7,7 @@ from beli_tool.places_client import PlacesClient
 
 
 class FakeSource:
-    def points(self):
+    def points(self, since=None):
         return []
 
 
@@ -35,7 +35,7 @@ def test_build_app_from_config_wires_sources(tmp_path):
 class ThreeVisitSource:
     """Three GPS points far apart in space and a month apart in time → 3 visits."""
 
-    def points(self):
+    def points(self, since=None):
         from datetime import datetime
         from beli_tool.clustering import PhotoPoint
         return [
@@ -130,3 +130,32 @@ def test_a_problem_with_beli_reaches_the_page(tmp_path):
     )
     data = TestClient(app).get("/api/queue").json()
     assert data["notice"] == "Your Beli sign-in has expired."
+
+
+def test_photos_start_the_month_of_the_first_beli_save(tmp_path):
+    from datetime import date
+    from beli_tool.matcher import Save
+    from beli_tool.models import PlaceCandidate, RawPlace
+
+    place = PlaceCandidate(place_id="x", name="x", address="", category="restaurant")
+
+    class Account:
+        missing = []
+
+        def places(self):
+            days = (date(2024, 5, 20), date(2024, 3, 17), None)
+            return [Save(RawPlace(source="beli", name="x", saved_from=d), place) for d in days], None
+
+    class Source(FakeSource):
+        def points(self, since=None):
+            self.since = since
+            return []
+
+    def start(**settings):
+        source = Source()
+        cfg = Config(api_key="k", saved_dir=tmp_path, db_path=tmp_path / "l.sqlite", **settings)
+        build_app_from_config(cfg, photo_source=source, client=FakeClient(), account=Account())
+        return source.since
+
+    assert start() == date(2024, 3, 1)
+    assert start(since=date(2020, 1, 1)) == date(2020, 1, 1)  # config.toml wins

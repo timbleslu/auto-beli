@@ -32,8 +32,8 @@ Beli could change the API or object to its use, so there's some risk of it
 breaking or of your account being flagged. Without signing in, the tool still
 works from photos alone.
 
-Set `since` in `config.toml` to bound how far back the Photos scan reaches;
-without it, every run walks your whole library. Set `obsidian_log` to mirror
+Photos are read from the month of your first Beli save. Set `since` in
+`config.toml` to start earlier or later. Set `obsidian_log` to mirror
 every add into an Obsidian note as a running history. Every run appends to
 `~/Library/Application Support/beli-tool/beli-tool.log`. The .app has no
 console, so that file is the record of what it did.

@@ -35,7 +35,7 @@ def _labels(photo) -> list[str]:
 
 
 class PhotoSource(Protocol):
-    def points(self) -> list[PhotoPoint]: ...
+    def points(self, since: date | None = None) -> list[PhotoPoint]: ...
 
 
 class OsxPhotosSource:
@@ -46,15 +46,13 @@ class OsxPhotosSource:
     library per request. osxphotos works on a snapshot taken when the library is
     opened, so each scan after the first reopens it to see new photos.
 
-    ``since`` bounds the scan to photos taken on/after that date, pushed down
-    into osxphotos rather than filtered here. Without it, every run walks the
-    entire library and every old visit costs another Places lookup.
+    ``points(since)`` bounds the scan to photos taken on/after that date, pushed
+    down into osxphotos rather than filtered here, so older photos cost nothing.
     """
 
-    def __init__(self, since: date | None = None, on_progress=None) -> None:
+    def __init__(self, on_progress=None) -> None:
         self._db = None
         self._by_uuid: dict = {}
-        self._since = since
         self._on_progress = on_progress
         self._scanned = False
 
@@ -78,14 +76,14 @@ class OsxPhotosSource:
         except Exception as e:  # noqa: BLE001 - any open failure is user-actionable
             return str(e)
 
-    def points(self) -> list[PhotoPoint]:
+    def points(self, since: date | None = None) -> list[PhotoPoint]:
         if self._scanned:
             self._db = None
         db = self._get_db()
         self._scanned = True
         kwargs = {}
-        if self._since is not None:
-            kwargs["from_date"] = datetime.combine(self._since, datetime.min.time())
+        if since is not None:
+            kwargs["from_date"] = datetime.combine(since, datetime.min.time())
         out: list[PhotoPoint] = []
         for i, p in enumerate(db.photos(**kwargs), 1):
             if self._on_progress and i % 500 == 0:

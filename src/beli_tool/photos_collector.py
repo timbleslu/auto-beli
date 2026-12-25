@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from beli_tool.clustering import cluster_photos
 from beli_tool.models import RawPlace
 from beli_tool.photos_source import PhotoSource
@@ -9,9 +11,12 @@ _GALLERY_CAP = 6
 
 
 def collect_photos(
-    source: PhotoSource, radius_m: float = 75.0, time_gap_hours: float = 6.0
+    source: PhotoSource,
+    since: date | None = None,
+    radius_m: float = 75.0,
+    time_gap_hours: float = 6.0,
 ) -> list[RawPlace]:
-    clusters = cluster_photos(source.points(), radius_m, time_gap_hours)
+    clusters = cluster_photos(source.points(since), radius_m, time_gap_hours)
     raws: list[RawPlace] = []
     for c in clusters:
         # Chronological, food pictures first: they say where this was fastest.

@@ -58,20 +58,18 @@ def cluster_photos(
     points: list[PhotoPoint], radius_m: float = 75.0, time_gap_hours: float = 6.0
 ) -> list[Cluster]:
     clusters: list[Cluster] = []
+    # Input is time-sorted, so a cluster that has gone quiet for longer than the
+    # gap can never grow again. Dropping it keeps a decade of photos fast.
+    recent: list[Cluster] = []
+    gap = time_gap_hours * 3600
     for pt in sorted(points, key=lambda p: p.taken):
-        placed = False
-        for c in clusters:
-            within_space = haversine_m(pt.lat, pt.lon, c.lat, c.lon) <= radius_m
-            # input is time-sorted, so c.points[-1] is the cluster's most recent
-            # point; abs() is defensive against any future unsorted caller
-            within_time = (
-                abs((pt.taken - c.points[-1].taken).total_seconds())
-                <= time_gap_hours * 3600
-            )
-            if within_space and within_time:
+        recent = [c for c in recent if (pt.taken - c.points[-1].taken).total_seconds() <= gap]
+        for c in recent:
+            if haversine_m(pt.lat, pt.lon, c.lat, c.lon) <= radius_m:
                 c.points.append(pt)
-                placed = True
                 break
-        if not placed:
-            clusters.append(Cluster(points=[pt]))
+        else:
+            c = Cluster(points=[pt])
+            clusters.append(c)
+            recent.append(c)
     return clusters

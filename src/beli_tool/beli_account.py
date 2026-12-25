@@ -14,7 +14,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 
 import httpx
-from beli import APIError, AuthenticationError, Beli, BeliError
+from beli import AuthenticationError, Beli, BeliError
 from beli.models import Business
 from pydantic import TypeAdapter
 
@@ -129,25 +129,28 @@ def _read(beli: Beli) -> tuple[list[Save], dict[str, dict]]:
     The entries are what Beli's own totals count: a place can be ranked under two
     types, or be both saved and ranked, and still be one place here.
     """
-    known = [c.code for c in beli.categories()]
-    known += [s.category for s in _optional(beli.scores.list) if s.category]
-    codes = list(dict.fromkeys(known + list(_CATEGORIES)))
-
-    def rows(fetch, code):
-        # A type Beli never mentioned may not exist, and that's no failure.
-        return fetch(code) if code in known else _optional(fetch, code)
+    known = [c.code for c in beli.categories()] or ["RES"]
+    ranked = {code: beli.rankings.list(code) for code in known}
+    saved = {code: beli.bookmarks.list(code) for code in known}
+    # Types the settings leave out are a bonus: they may not exist, and nothing
+    # that goes wrong with them may cost the lists above.
+    extra = [s.category for s in _optional(beli.scores.list) if s.category]
+    for code in dict.fromkeys(extra + list(_CATEGORIES)):
+        if code not in known:
+            ranked[code] = _optional(beli.rankings.list, code)
+            saved[code] = _optional(beli.bookmarks.list, code)
 
     places: dict[int, Save] = {}
     sent: dict[str, dict] = {"saved": {}, "ranked": {}}
-    for code in codes:
-        for r in rows(beli.rankings.list, code):
+    for code, rows in ranked.items():
+        for r in rows:
             if r.id in sent["ranked"]:
                 continue
             sent["ranked"][r.id] = code
             save = places.setdefault(r.business.id, _save(r.business, ranked=True))
             save.raw.visits += r.visit_dates
-    for code in codes:
-        for b in rows(beli.bookmarks.list, code):
+    for code, rows in saved.items():
+        for b in rows:
             sent["saved"].setdefault(b.id or (code, b.business.id), code)
             if b.business.id not in places:  # ranked since: nothing left to do
                 places[b.business.id] = _save(b.business, saved_on=_day(b.start_dt))
@@ -157,7 +160,8 @@ def _read(beli: Beli) -> tuple[list[Save], dict[str, dict]]:
 def _optional(fetch, *args) -> list:
     try:
         return fetch(*args)
-    except APIError:
+    except FAILURES as e:
+        log.info("beli: skipped an optional read: %s", type(e).__name__)
         return []
 
 

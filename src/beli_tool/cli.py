@@ -7,6 +7,7 @@ import socket
 import sys
 import threading
 import webbrowser
+from datetime import date
 
 import uvicorn
 from fastapi import FastAPI
@@ -17,6 +18,7 @@ from beli_tool.config import LOG_PATH, Config, load_config
 from beli_tool.ledger import Ledger
 from beli_tool.logsetup import setup_logging
 from beli_tool.maps_collector import collect_maps
+from beli_tool.matcher import Save
 from beli_tool.obsidian_log import ObsidianLog
 from beli_tool.osm_client import OsmClient
 from beli_tool.photos_collector import collect_photos
@@ -59,6 +61,13 @@ def local_ip() -> str:
         s.close()
 
 
+def started_using_beli(beli: list[Save]) -> date | None:
+    """Start of the month of the earliest save. Meals from before that rarely
+    matter for ranking, and a big library takes long to read in full."""
+    days = [s.raw.saved_from for s in beli if s.raw.saved_from]
+    return min(days).replace(day=1) if days else None
+
+
 def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount) -> Queue:
     """Collect from every source and match them. Repeatable: /api/rescan calls
     this again on the same ledger and cache, so a rescan is cheap and picks up
@@ -74,9 +83,10 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
     if maps_places:
         print(f"  {len(maps_places)} more saved in Google Maps.", flush=True)
 
-    window = f" taken since {cfg.since}" if cfg.since else " (whole library — set `since` in config.toml to bound this)"
-    print(f"Reading Apple Photos for GPS-tagged photos{window}…", flush=True)
-    photo_raws = collect_photos(photo_source)
+    since = cfg.since or started_using_beli(beli)
+    window = f" taken since {since:%B %-d, %Y}" if since else " from your whole library"
+    print(f"Reading photos{window}…", flush=True)
+    photo_raws = collect_photos(photo_source, since)
     print(f"\r  {len(photo_raws)} photo visit(s) found.", flush=True)
 
     provider_name = "OpenStreetMap" if cfg.provider == "osm" else "Google Places"
@@ -87,7 +97,7 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
         ranked,
         len(maps_places),
         len(photo_raws),
-        f" since {cfg.since}" if cfg.since else " (whole library)",
+        f" since {since}" if since else " (whole library)",
     )
     queue = build_queue(
         maps_places,
@@ -126,7 +136,6 @@ def build_app_from_config(
     cfg: Config, photo_source=None, client=None, token=None, account=None, phone_url=None
 ) -> tuple[FastAPI, Ledger]:
     photo_source = photo_source or OsxPhotosSource(
-        since=cfg.since,
         on_progress=lambda n: print(f"\r  scanned {n} photos…", end="", flush=True),
     )
     if client is None:
@@ -214,7 +223,6 @@ def main(argv: list[str] | None = None) -> None:
     if sys.stdin.isatty() and not account.connected:
         sign_in(account)
     source = OsxPhotosSource(
-        since=cfg.since,
         on_progress=lambda n: print(f"\r  scanned {n} photos…", end="", flush=True),
     )
     print("Opening your Photos library… this can take a minute.", flush=True)

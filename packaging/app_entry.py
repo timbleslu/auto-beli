@@ -83,7 +83,7 @@ def main() -> None:
 
     # Full Disk Access has no system prompt: check before the long scan so a
     # denial becomes a clear instruction, not a silent hang or crash.
-    source = OsxPhotosSource(since=cfg.since)
+    source = OsxPhotosSource()
     probe_error = source.probe()
     if probe_error is not None:
         log.error("photos library unreadable (likely Full Disk Access): %s", probe_error)
