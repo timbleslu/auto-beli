@@ -293,7 +293,7 @@ def merge_visits(group: list[MatchedPlace]) -> MatchedPlace:
                 found[c.place_id] = c
     search = group[0].raw.search
     if search:  # a list to pick from, however far ahead the first one is
-        options = sorted(found.values(), key=lambda c: -scores[c.place_id])
+        options = sorted(found.values(), key=lambda c: -c.score)
         verdict = {"status": "ambiguous", "match": None, "candidates": options[: SEARCHES[search][-1]]}
     else:
         verdict = decide(list(found.values()), scores)

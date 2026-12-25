@@ -159,6 +159,13 @@ def test_after_that_the_card_goes_last_and_searches_wider():
     assert _choices(wide) == ["Long ago, near", "Month later", "Diner"]
 
 
+def test_saved_places_come_first_even_if_only_one_visit_was_near_the_save():
+    visits = [VISIT, _meal((2025, 9, 1), "old")]
+    app = _app(visits, Map(Lilia=0, Diner=400), [_saved("Month later", 3000, date(2026, 5, 10))])
+    assert _none(app, _cards(app)[0]) == 2
+    assert _choices(_cards(app)[0]) == ["Month later", "Diner"]
+
+
 def test_still_no_leaves_it_to_the_user():
     ledger = Ledger(":memory:")
     app = _app([VISIT], Map(Lilia=0, Diner=400), SAVES, ledger)
