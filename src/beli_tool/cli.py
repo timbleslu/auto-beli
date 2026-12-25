@@ -8,6 +8,7 @@ import sys
 import threading
 import webbrowser
 from datetime import date
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
@@ -27,18 +28,23 @@ from beli_tool.photos_source import OsxPhotosSource
 from beli_tool.pipeline import Queue, build_queue
 from beli_tool.places_cache import PlacesCache
 from beli_tool.places_client import PlacesClient, PlacesError
+from beli_tool.street_map import StreetMap
+from beli_tool.timeline import find_timeline
 from beli_tool.webapp import create_app
 
 
 log = logging.getLogger(__name__)
 
 
+# Where a file sent to this Mac lands.
+_DOWNLOADS = (Path.home() / "Downloads", Path.home() / "Desktop")
 _LEFT_OUT = {
     "no_food": "no food in the photos",
     "home": "a spot you photograph all the time, like home or work",
     "older": "over the max_visits limit in config.toml",
     "ranked": "already ranked in Beli",
     "no_place": "nowhere to eat nearby",
+    "rough": "no location in the photos, and not near a place you'd just saved",
 }
 
 
@@ -88,8 +94,13 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
     since = cfg.since or started_using_beli(beli)
     window = f" taken since {since:%B %-d, %Y}" if since else " from your whole library"
     print(f"Reading photos{window}…", flush=True)
-    photo_raws = collect_photos(photo_source, since)
+    timeline, about = find_timeline(cfg.saved_dir, *_DOWNLOADS)
+    photo_raws = collect_photos(photo_source, since, timeline.where if timeline else None)
     print(f"\r  {len(photo_raws)} photo visit(s) found.", flush=True)
+    if about:
+        print(f"  {about}", flush=True)
+    if timeline:
+        photo_raws += timeline.visits(photo_raws, since)
 
     if cfg.provider == "google":
         print("Matching with Google Places…", flush=True)
@@ -167,6 +178,7 @@ def build_app_from_config(
         rebuild=rebuild,
         obsidian_log=obsidian_log,
         phone_url=phone_url,
+        street_map=StreetMap(cfg.db_path.with_name("maps")),
     )
     return app, ledger
 

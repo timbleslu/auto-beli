@@ -12,6 +12,7 @@ dependencies = [
   "beli-client==0.2.0",
   "segno>=1.6",
   "pyarrow>=17",
+  "pmtiles>=3.4",
 ]
 
 [project.optional-dependencies]

@@ -26,19 +26,29 @@ class PhotoPoint:
     # Photos' own labels: True = food in frame, False = labelled but no food,
     # None = not labelled (yet), so no evidence either way.
     food: bool | None = None
+    rough: bool = False  # placed by the Timeline, not by the photo itself
 
 
 @dataclass
 class Cluster:
     points: list[PhotoPoint] = field(default_factory=list)
 
+    def _mean(self, value) -> float:
+        # A photo's own GPS beats the Timeline wherever there is any.
+        own = [p for p in self.points if not p.rough] or self.points
+        return sum(map(value, own)) / len(own)
+
     @property
     def lat(self) -> float:
-        return sum(p.lat for p in self.points) / len(self.points)
+        return self._mean(lambda p: p.lat)
 
     @property
     def lon(self) -> float:
-        return sum(p.lon for p in self.points) / len(self.points)
+        return self._mean(lambda p: p.lon)
+
+    @property
+    def rough(self) -> bool:
+        return all(p.rough for p in self.points)
 
     @property
     def count(self) -> int:

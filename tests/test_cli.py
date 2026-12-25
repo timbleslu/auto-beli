@@ -159,3 +159,37 @@ def test_photos_start_the_month_of_the_first_beli_save(tmp_path):
 
     assert start() == date(2024, 3, 1)
     assert start(since=date(2020, 1, 1)) == date(2020, 1, 1)  # config.toml wins
+
+
+def test_a_timeline_export_in_the_inbox_is_used(tmp_path):
+    import json
+    from datetime import date, datetime, timezone
+    from fastapi.testclient import TestClient
+    from beli_tool.matcher import Save
+    from beli_tool.models import PlaceCandidate, RawPlace
+
+    span = {"startTime": "2026-03-03T19:00:00-05:00", "endTime": "2026-03-03T20:00:00-05:00"}
+    guess = {"semanticType": "Unknown", "placeLocation": "geo:1.0,1.0"}
+    (tmp_path / "Timeline.json").write_text(json.dumps([
+        {**span, "visit": {"hierarchyLevel": "0", "topCandidate": guess}},
+        {**span, "timelinePath": [{"point": "geo:40.7,-73.9", "durationMinutesOffsetFromStartTime": "20"}]},
+    ]))
+
+    class Account:
+        missing = []
+
+        def places(self):
+            raw = RawPlace(source="beli", name="Dhamaka", lat=40.7, lon=-73.9, source_list="Want to Try",
+                           saved_from=date(2026, 3, 1), saved_to=date(2026, 3, 1))
+            place = PlaceCandidate(place_id="g", name="Dhamaka", address="", category="", lat=40.7, lon=-73.9)
+            return [Save(raw, place)], None
+
+    class Source(FakeSource):
+        def points(self, since=None, locate=None):
+            assert locate(datetime(2026, 3, 4, 0, 20, tzinfo=timezone.utc)) == (40.7, -73.9)
+            return []
+
+    cfg = Config(api_key="k", saved_dir=tmp_path, db_path=tmp_path / "l.sqlite")
+    app, _ = build_app_from_config(cfg, photo_source=Source(), client=FakeClient(), account=Account())
+    (card,) = TestClient(app).get("/api/queue").json()["been"]
+    assert card["name"] == "Dhamaka" and "1 h 0 min" in card["note"]

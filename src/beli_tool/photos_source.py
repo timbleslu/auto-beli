@@ -34,8 +34,15 @@ def _labels(photo) -> list[str]:
         return []
 
 
+def _from_a_camera(photo) -> bool:
+    try:
+        return bool(photo.exif_info.camera_make) and not photo.screenshot
+    except Exception:  # noqa: BLE001 - same as labels: a bonus, never worth failing over
+        return False
+
+
 class PhotoSource(Protocol):
-    def points(self, since: date | None = None) -> list[PhotoPoint]: ...
+    def points(self, since: date | None = None, locate=None) -> list[PhotoPoint]: ...
 
 
 class OsxPhotosSource:
@@ -48,6 +55,8 @@ class OsxPhotosSource:
 
     ``points(since)`` bounds the scan to photos taken on/after that date, pushed
     down into osxphotos rather than filtered here, so older photos cost nothing.
+    ``locate`` (a time -> a position or None) places food photos that have no
+    location of their own.
     """
 
     def __init__(self, on_progress=None) -> None:
@@ -76,7 +85,7 @@ class OsxPhotosSource:
         except Exception as e:  # noqa: BLE001 - any open failure is user-actionable
             return str(e)
 
-    def points(self, since: date | None = None) -> list[PhotoPoint]:
+    def points(self, since: date | None = None, locate=None) -> list[PhotoPoint]:
         if self._scanned:
             self._db = None
         db = self._get_db()
@@ -88,15 +97,18 @@ class OsxPhotosSource:
         for i, p in enumerate(db.photos(**kwargs), 1):
             if self._on_progress and i % 500 == 0:
                 self._on_progress(i)
+            if not p.date:
+                continue
             loc = p.location  # (lat, lon) or (None, None)
-            if loc and loc[0] is not None and loc[1] is not None and p.date:
-                self._by_uuid[p.uuid] = p
-                out.append(
-                    PhotoPoint(
-                        id=p.uuid, lat=loc[0], lon=loc[1], taken=p.date,
-                        food=is_food(_labels(p)),
-                    )
-                )
+            rough = not loc or loc[0] is None or loc[1] is None
+            food = None if rough and not locate else is_food(_labels(p))
+            if rough:
+                # Only pictures someone took: a saved or sent one could be from anywhere.
+                loc = locate(p.date) if locate and food and _from_a_camera(p) else None
+                if loc is None:
+                    continue
+            self._by_uuid[p.uuid] = p
+            out.append(PhotoPoint(id=p.uuid, lat=loc[0], lon=loc[1], taken=p.date, food=food, rough=rough))
         return out
 
     def thumbnail_path(self, uuid: str) -> str | None:

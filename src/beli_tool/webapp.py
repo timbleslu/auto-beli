@@ -5,6 +5,7 @@ import logging
 import threading
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlencode
 
 import segno
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -13,7 +14,7 @@ from pydantic import BaseModel
 
 from beli_tool import __version__
 from beli_tool.ledger import Ledger
-from beli_tool.models import MatchedPlace
+from beli_tool.models import MatchedPlace, PlaceCandidate
 from beli_tool.pipeline import Queue, visit_id
 from beli_tool.places_client import PlacesError
 
@@ -63,6 +64,14 @@ class SkipReq(BaseModel):
         return place + [visit_id(r) for r in self.visit_refs]
 
 
+def _google_maps(c: PlaceCandidate) -> str:
+    """The place's page on Google Maps, which is where the pictures of it are."""
+    query = {"api": 1, "query": f"{c.name}, {c.address}" if c.address else c.name}
+    if not c.place_id.startswith(("beli:", "osm:", "overture:")):
+        query["query_place_id"] = c.place_id  # Beli and Google both use Google's ids
+    return "https://www.google.com/maps/search/?" + urlencode(query)
+
+
 def _serialize(m: MatchedPlace) -> dict:
     vd = m.raw.visit_date.isoformat() if m.raw.visit_date else None
     return {
@@ -82,9 +91,12 @@ def _serialize(m: MatchedPlace) -> dict:
         "lat": m.match.lat if m.match else None,
         "lon": m.match.lon if m.match else None,
         "visit_refs": m.visit_refs,
+        "note": m.raw.note,
+        "maps": _google_maps(m.match) if m.match else None,
         "candidates": [
             {"place_id": c.place_id, "name": c.name, "address": c.address, "why": c.why,
-             "link": c.link, "ranked": c.ranked, "lat": c.lat, "lon": c.lon}
+             "link": c.link, "ranked": c.ranked, "lat": c.lat, "lon": c.lon,
+             "maps": _google_maps(c)}
             for c in m.candidates
         ],
     }
@@ -135,6 +147,7 @@ def create_app(
     rebuild=None,
     obsidian_log=None,
     phone_url=None,
+    street_map=None,
 ) -> FastAPI:
     """photo_resolver: optional callable (uuid -> filesystem path | None) used to
     serve a card's photo thumbnail at /api/photo/{uuid}.
@@ -151,6 +164,8 @@ def create_app(
     note. Best-effort: a vault write must never fail the ledger write.
 
     phone_url: what a phone should open, shown on the laptop page as a QR code.
+
+    street_map: optional StreetMap that draws where a visit was, at /api/map.
     """
     app = FastAPI()
     # The live queue is swapped wholesale by a rescan, so route handlers read
@@ -194,6 +209,21 @@ def create_app(
         if not path:
             return Response(status_code=404)
         return FileResponse(path)
+
+    @app.get("/api/map")
+    def visit_map(ref: str, choices: bool = False, tall: bool = False, _=Depends(guard)):
+        """Where a visit was, with its match, or with every option numbered."""
+        m = next((m for m in state["queue"].been if ref in m.visit_refs), None)
+        if street_map is None or m is None:
+            return Response(status_code=404)
+        places = m.candidates if choices or not m.match else [m.match]
+        pins = [
+            (c.lat, c.lon, str(i) if places is m.candidates else c.name)
+            for i, c in enumerate(places, 1) if c.lat is not None
+        ]
+        svg = street_map.svg((m.raw.lat, m.raw.lon), pins, m.raw.rough, tall)
+        # The same card always gets the same map until the next scan.
+        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "max-age=600"})
 
     @app.get("/api/queue")
     def get_queue(_=Depends(guard)) -> dict:

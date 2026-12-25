@@ -35,6 +35,9 @@ Beli**, with extra weight on places saved around the time the photos were taken.
 | Want to Try | Kept, collapsed. | App-store reviews say Beli can import Google Maps pins itself, but only as Want to Try. Been is the gap. |
 | Is it a meal? | Use the labels Apple Photos already computed. | On-device metadata; no image leaves the Mac. No labels means "unknown", and unknown visits are kept. |
 | Where do restaurants come from? | `auto`: Google with a key, Overture Maps without. | The first run works with no setup. OpenStreetMap's public search server was tried first and timed out on a real run; it's meant for map editors, not apps. Overture is a file, so only the areas needed are downloaded, and nothing rate-limits the matching. Every visit can be matched, not 300 a run. |
+| What does the map on a card use? | Overture's vector tiles, drawn as SVG on the Mac. | A hosted map would be told where every photo was taken, or need a key. One 2 km tile covers a neighbourhood: about 1.6 MB to download, 0.2 MB kept. The credit line is required by the data's license. |
+| Pictures of the restaurant? | A link to its Google Maps page. | Beli's own API gives no pictures of places. Google's need an API key with billing, and its terms don't allow keeping them. Beli's place ids are Google's, so the link opens the exact place. |
+| What is Google Timeline trusted for? | Time, and position to about a block. | The place Google names is a guess, often a building or a block from the recorded path. So it's ignored, a Timeline position never picks a restaurant by itself, and a photo's own position always wins. |
 
 ## Matching
 
@@ -65,6 +68,10 @@ Save dates come from:
   remembers which saves were in the last export, so a save that is new in this
   one is known to fall between the two. The first import has no dates.
 
+A visit placed only by the Timeline is matched against saved places alone, and
+only if one within 100 m was saved within two weeks of it. Those cards come after
+all the others.
+
 ## Left out, and counted on the page
 
 - Visits where Photos labelled the pictures and none of them is food, unless a
@@ -72,3 +79,4 @@ Save dates come from:
 - Spots photographed on 15+ different days (home, work), unless saved.
 - Places already ranked in Beli.
 - Visits with nowhere to eat nearby.
+- Food photos placed by the Timeline with no place saved around then nearby.

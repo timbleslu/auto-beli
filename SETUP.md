@@ -1,9 +1,9 @@
 # Setup
 
 Everything needed to go from zero to a list of places to rank. Running from
-source, you need steps 2, 5 and 7. Step 1 is only for the `.app`, steps 3 and 4
-only if you want Google's restaurant data instead of the free one, and step 6 only if
-you also save places in Google Maps.
+source, you need steps 2, 5 and 8. Step 1 is only for the `.app`, steps 3 and 4
+only if you want Google's restaurant data instead of the free one, step 6 only if
+you also save places in Google Maps, and step 7 only if you use its Timeline.
 
 ---
 
@@ -132,7 +132,25 @@ wasn't in the last was saved in between. So the first export can't tell when lis
 places were saved, and later ones can. Exporting regularly helps; Takeout can do
 it on a schedule (every 2 months for a year).
 
-## 7. Run it
+## 7. Optional: Google Maps Timeline
+
+On your iPhone, in Google Maps: your picture → **Your Timeline** → **…** →
+**Location and privacy settings** → **Export Timeline data**. (Some versions have it
+under Settings → Personal content.) AirDrop the file to your Mac. That's all: the newest one in Downloads, on the Desktop or in
+`~/Library/Application Support/beli-tool/inbox/` is used, and the run says which.
+If macOS asks whether Terminal may read those folders, allow it or use `inbox/`.
+
+It adds two things, both good to about a block and never based on the place
+Google guessed:
+
+- Food photos with no location are placed by where you were at the time.
+- A stop of 25 minutes to 4 hours within 100 m of a place you'd saved about two
+  weeks either side gets a card even without photos. These come last.
+
+The file is read on your Mac and isn't copied or sent anywhere. It's a full
+record of where you've been, so delete it from Downloads when you're done with it.
+
+## 8. Run it
 
 From a terminal: `beli-tool run`. Or open **Beli Staging.app**. It scans, then
 opens the page in your browser. Scan the code on it with your phone (same Wi-Fi),
@@ -147,6 +165,9 @@ network from browsing your photos and location history. It changes every run.
 - **No** (swipe left, or ←) asks which nearby place it was. "None of these" drops
   the photos; the place can still be suggested for another visit.
 - Tap the right or left side of the photo to see the others from that visit.
+- On the map, the blue dot is where the photos were taken and the pin is the
+  restaurant. A pale circle means the position is from your Timeline, so it's rough.
+- **See photos of it on Google Maps** opens the restaurant's page there.
 
 **Rank** lists what you confirmed:
 
@@ -172,6 +193,8 @@ network from browsing your photos and location history. It changes every run.
 | "Not connected to Beli" or "sign-in has expired" | Run `beli-tool login` (step 5), then tap Rescan. |
 | "Couldn't read your Beli lists" | Beli was unreachable or changed its private API. The last lists it read are used until it works again. |
 | "Beli counts N saved places but sent M" | The list is incomplete, so a few saves may not be matched, or a place you ranked may be suggested. The rest works. |
+| The map has no streets | They couldn't be downloaded. The dot and pin are still right, and it tries again a minute later. |
+| "Couldn't read …Timeline….json" | It isn't an iPhone Timeline export, or it's cut off. Export it again (step 7). |
 | Phone can't load the URL | Different Wi-Fi, or the `?t=` token is missing/stale. |
 | A visit matched the wrong restaurant | Say No and pick the right one. GPS drifts indoors; the nearest food hit isn't always right. |
 | A meal is missing | See "left out" under Check once you've been through everything. No food was recognized in the photos, it's somewhere you photograph constantly, or it's beside a place you've already ranked. |
@@ -192,9 +215,10 @@ It never contains your API key. It rotates at ~500KB, keeping 2 old copies.
 **Where things live**, all under `~/Library/Application Support/beli-tool/`:
 
 - `config.toml`: your key and settings
-- `inbox/`: Takeout exports
+- `inbox/`: Takeout and Timeline exports
 - `beli-session.json`: your Beli session token. Treat it like a password.
 - `beli-places.json`: the last copy of your Beli lists
+- `restaurants.sqlite` and `maps/`: downloaded map data. Safe to delete.
 - `ledger.sqlite`: what you've handled + the Places cache
 - `ledger.sqlite.bak`: the previous run's copy, made at every startup
 - `beli-tool.log`: what happened, every run

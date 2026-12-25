@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class RawPlace(BaseModel):
-    source: Literal["maps", "photos", "beli"]
+    source: Literal["maps", "photos", "beli", "timeline"]
     name: str | None = None
     address: str | None = None
     lat: float | None = None
@@ -18,6 +18,8 @@ class RawPlace(BaseModel):
     photo_count: int = 0
     # Did Photos label any picture as food? None = no labels to go on.
     food: bool | None = None
+    rough: bool = False  # the position is only good to about a block
+    note: str | None = None  # shown on the card
     source_list: str | None = None
     url: str | None = None
     exported: date | None = None  # date of the Takeout export it first shows up in

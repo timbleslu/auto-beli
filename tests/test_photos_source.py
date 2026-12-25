@@ -105,3 +105,22 @@ def test_a_second_scan_reopens_the_library(monkeypatch):
     fresh = FakeDB([FakePhoto("new", 40.0, -73.0, datetime(2026, 1, 1))])
     monkeypatch.setattr(src, "_get_db", lambda: src._db or fresh)
     assert [p.id for p in src.points()] == ["new"]
+
+
+def test_places_food_photos_without_a_location_from_the_timeline():
+    def photo(uuid, make="Apple", labels=("Food",), screenshot=False):
+        p = FakePhoto(uuid, None, None, datetime(2026, 1, 2))
+        p.labels = list(labels)
+        p.screenshot = screenshot
+        p.exif_info = type("Exif", (), {"camera_make": make})()
+        return p
+
+    photos = [
+        photo("dinner"), photo("sent to me", make=None), photo("a dog", labels=("Dog",)),
+        photo("screenshot", screenshot=True), FakePhoto("b", 41.0, -74.0, datetime(2026, 1, 1)),
+    ]
+    src, _ = _source_with(photos)
+    points = src.points(locate=lambda when: (40.7, -73.9))
+    assert [(p.id, p.lat, p.rough) for p in points] == [("dinner", 40.7, True), ("b", 41.0, False)]
+    src, _ = _source_with(photos)
+    assert [p.id for p in src.points(locate=lambda when: None)] == ["b"]

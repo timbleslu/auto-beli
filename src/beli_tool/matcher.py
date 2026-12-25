@@ -124,7 +124,7 @@ class Save:
         if self.ranked:
             return "Already ranked in Beli"
         name = self.raw.source_list
-        text = "Starred in Google Maps" if name == "Starred" else f"On your {name} list"
+        text = "Starred in Google Maps" if name == "Starred" else f"{name} list"
         days = self.days_from(visit)
         if days is None or abs(days) > 90:
             return text
@@ -201,7 +201,9 @@ def match_photo_cluster(
     saved = saved or SavedPlaces()
     nearby = saved.near(raw.lat, raw.lon)
 
-    cands = {c.place_id: c for c in _food(client.nearby_food(raw.lat, raw.lon)) if c.lat is not None}
+    # Good to about a block, a position can support a save but not pick a restaurant.
+    found = [] if raw.rough else client.nearby_food(raw.lat, raw.lon)
+    cands = {c.place_id: c for c in _food(found) if c.lat is not None}
     for _, s in nearby:
         # Photo GPS drifts past the lookup radius, so saves join on their own.
         # Compared by name too: name search and nearby search can give the same

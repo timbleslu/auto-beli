@@ -1,7 +1,7 @@
 /* Check: one visit at a time. Right (or →) = yes, that's the place. Left (or ←)
    = no; if other places were nearby, it asks which one it was. */
 import {act, draw, show, state, toast} from './app.js';
-import {$, esc, facts, photoUrl} from './util.js';
+import {$, esc, facts, mapUrl, photoUrl} from './util.js';
 
 const LEFT_OUT = {
   no_food: 'with no food in the photos',
@@ -9,6 +9,7 @@ const LEFT_OUT = {
   older: 'over the per-run limit',
   ranked: "at places you've already ranked",
   no_place: 'with nowhere to eat nearby',
+  rough: "with no location, and not near a place you'd just saved",
 };
 const SWIPE = 90;     // px that count as an answer
 const FLICK = 0.5;    // px per ms that do too
@@ -17,6 +18,9 @@ let drag = null;
 let flying = false;
 
 const choosing = it => it.asking || it.status === 'ambiguous';
+// Without photos the map takes their place, so it's drawn taller.
+const mapOf = it => mapUrl(it.visit_refs[0],
+  {...(choosing(it) && {choices:1}), ...(!it.photo_refs.length && {tall:1})});
 const top = () => document.querySelector('.card.live');
 
 export const deckBusy = () => Boolean(drag || flying);
@@ -25,6 +29,8 @@ export function drawDeck(){
   const [it, next] = state.deck;
   const look = JSON.stringify([it?.key, it?.name, it && choosing(it), next?.key, it ? 0 : state.other]);
   if(look === drawn) return;
+  // A map of a new area takes a few seconds, so ask for the next few early.
+  for(const ahead of state.deck.slice(2, 6)) new Image().src = mapOf(ahead);
   drawn = look;
   $('check').innerHTML = !it ? emptyDeck()
     : `<div class="stack">${next ? card(next) : ''}${card(it, !choosing(it))}</div>`
@@ -35,18 +41,23 @@ export function drawDeck(){
 
 function card(it, live = false){
   const refs = it.photo_refs;
+  const map = `<figure class="map"><img alt="Map of where this was" draggable="false" src="${mapOf(it)}"
+    onerror="this.parentNode.remove()"><figcaption>© OpenStreetMap, Overture</figcaption></figure>`;
   const photo = `<div class="photo" data-at="0">
-    ${refs.length ? `<img alt="" draggable="false" src="${photoUrl(refs[0])}">` : ''}
+    ${refs.length ? `<img alt="" draggable="false" src="${photoUrl(refs[0])}">` : map}
     ${refs.length > 1 ? `<div class="bars">${refs.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
     <span class="stamp yes">Yes</span><span class="stamp no">No</span></div>`;
   if(choosing(it)) return `<article class="card">${photo}
-    <div class="text"><h2>Which one was it?</h2><p class="muted">${facts(it.visit_date)}</p></div>
+    <div class="text"><h2>Which one was it?</h2><p class="muted">${facts(it.visit_date)}</p></div>${refs.length ? map : ''}
     <div class="choices">${it.candidates.map((c, i) =>
-      `<button class="btn" data-choice="${i}">${esc(c.name)}<small>${esc(c.why || c.address)}</small></button>`).join('')}
+      `<div class="choice"><button class="btn" data-choice="${i}">${i + 1}. ${esc(c.name)}${c.why ? `<small>${esc(c.why)}</small>` : ''}</button>
+        <a href="${esc(c.maps)}" target="_blank" rel="noreferrer">Photos</a></div>`).join('')}
       <button class="btn quiet" data-choice="none">None of these</button></div></article>`;
   return `<article class="card ${live ? 'live' : ''}">${photo}
     <div class="text"><h2>${esc(it.name)}?</h2>${it.why ? `<p>${esc(it.why)}</p>` : ''}
-    <p class="muted">${facts(it.visit_date, it.address)}</p></div></article>`;
+    ${it.note ? `<p>${esc(it.note)}</p>` : ''}
+    <p class="muted">${facts(it.visit_date)}</p>
+    <a href="${esc(it.maps)}" target="_blank" rel="noreferrer" draggable="false">See photos of it on Google Maps</a></div>${refs.length ? map : ''}</article>`;
 }
 
 function emptyDeck(){

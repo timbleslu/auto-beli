@@ -16,10 +16,18 @@ How a photo becomes a suggestion:
    and how close the save was to the visit. If two places are about as likely,
    the card asks which one it was. If it's one you've already ranked, there's no
    card.
+4. Each card has a small map of where the photos were taken, and a link to the
+   place's pictures on Google Maps.
+
+With a Google Maps Timeline export (optional), food photos that have no location
+are placed by where you were at the time, and a meal-length stop by a place
+you'd just saved gets a card even without photos. Timeline is only trusted to
+about a block: which restaurant Google says you were at is ignored.
 
 Restaurants come from [Overture Maps](https://overturemaps.org), a free public
-dataset with no key. Only the areas you've been to are downloaded, once, and
-photos are matched on your Mac, so no photo or exact location leaves it. Your
+dataset with no key, and so do the streets on the maps. Only the areas you've
+been to are downloaded, once, and matching and map drawing happen on your Mac, so
+no photo or exact location leaves it. Tapping a Google Maps link opens Google. Your
 photos go only to your phone, over your own Wi-Fi. With a Google Places API key
 in `config.toml` it asks Google instead, which does get the coordinates. A local
 SQLite ledger remembers what you've handled, so each run shows only new places.

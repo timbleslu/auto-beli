@@ -103,7 +103,7 @@ def test_saved_then_visited_is_suggested_for_ranking_not_for_trying():
     saves = [RawPlace(source="maps", name="Lilia", source_list="Want to go")]
     q = build_queue(saves, [_visit("a", date(2026, 1, 1))], Client(), led)
     assert [m.match.name for m in q.been] == ["Lilia"]
-    assert q.been[0].match.why == "On your Want to go list"
+    assert q.been[0].match.why == "Want to go list"
     assert q.want_to_try == []
 
 
@@ -188,3 +188,52 @@ def test_a_saved_place_nearby_needs_food_or_a_recent_save():
     just_saved = _visit("soon", date(2026, 1, 4), food=False, lat=40.3)
     picked, left_out = select_visits([meal, walk_by, just_saved], saved)
     assert {r.photo_ref for r in picked} == {"meal", "soon"} and left_out == {"no_food": 1}
+
+
+# ---- visits known only from the Timeline ------------------------------------
+
+
+def _stay(day, ref="stay:1", **kw):
+    return RawPlace(source="timeline", lat=40.7, lon=-73.9, visit_date=day, rough=True, photo_ref=ref, **kw)
+
+
+def _dated_save(id_, name, saved_on, lat=40.7003, lon=-73.9, ranked=False):
+    raw = RawPlace(source="beli", name=name, lat=lat, lon=lon, saved_from=saved_on, saved_to=saved_on,
+                   source_list="Want to Try")
+    return Save(raw, PlaceCandidate(place_id=id_, name=name, address="", category="restaurant",
+                                    lat=lat, lon=lon, ranked=ranked))
+
+
+def test_a_rough_visit_only_suggests_a_place_saved_around_then():
+    day = date(2026, 4, 12)
+    recent = _dated_save("g1", "Dhamaka", day - timedelta(days=5))
+
+    def suggested(*saves, visits=None, ledger=None):
+        q = build_queue([], visits or [_stay(day)], FakeClient(), ledger or Ledger(":memory:"), beli=saves)
+        return [m.match.name for m in q.been]
+
+    assert suggested() == []  # never the nearest restaurant on the map
+    assert suggested(recent) == ["Dhamaka"]
+    assert suggested(_dated_save("g1", "Dhamaka", day - timedelta(days=90))) == []
+    assert suggested(_dated_save("g1", "Dhamaka", day - timedelta(days=5), ranked=True)) == []
+    assert suggested(_dated_save("g1", "Dhamaka", day - timedelta(days=5), lat=40.7012)) == []
+
+    ledger = Ledger(":memory:")
+    ledger.mark_dismissed(visit_id("stay:1"))
+    assert suggested(recent, ledger=ledger) == []  # answered already
+
+
+def test_rough_visits_come_after_everything_with_photos_and_never_replace_them():
+    day = date(2026, 4, 12)
+    saves = [_dated_save("g1", "Dhamaka", day - timedelta(days=1)),
+             _dated_save("g2", "Via Carota", day - timedelta(days=1), lat=40.8)]
+    photo = _visit("p1", day - timedelta(days=60), food=True, lat=40.8)
+    q = build_queue([], [_stay(day), photo], FakeClient(), Ledger(":memory:"), beli=saves)
+    assert [m.raw.rough for m in q.been] == [False, True]
+
+    # The same place from photos and from the Timeline: one card, at the photos' spot.
+    photo = _visit("p2", day - timedelta(days=60), food=True, lat=40.7002)
+    q = build_queue([], [_stay(day), photo], FakeClient(), Ledger(":memory:"), beli=saves[:1])
+    (card,) = q.been
+    assert not card.raw.rough and card.raw.photo_refs == ["p2"]
+    assert set(card.visit_refs) == {"p2", "stay:1"}

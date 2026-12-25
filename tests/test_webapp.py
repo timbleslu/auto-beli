@@ -195,6 +195,7 @@ def test_token_guards_every_route():
     app = create_app(_queue(), Ledger(":memory:"), token="s3cret")
     # A fresh client (no cookie) with no token is rejected everywhere.
     assert TestClient(app).get("/api/queue").status_code == 403
+    assert TestClient(app).get("/api/map?ref=uuid-b1").status_code == 403
     assert TestClient(app).get("/").status_code == 403
     assert TestClient(app).get("/", params={"t": "wrong"}).status_code == 403
     # The right token in the query works, and opening index sets the cookie
@@ -342,3 +343,33 @@ def test_a_long_deck_is_sent_a_few_cards_at_a_time():
     client.post("/api/confirm", json={**_LILIA, "place_id": "p0", "visit_refs": ["v0"]})
     data = client.get("/api/queue").json()
     assert (len(data["been"]), data["to_check"], data["been"][-1]["place_id"]) == (50, 119, "p50")
+
+
+def test_map_shows_the_match_or_every_option_numbered():
+    class Map:
+        def svg(self, visit, pins, rough, tall):
+            return f"<svg>{visit} {[p[2] for p in pins]} {tall}</svg>"
+
+    q = _queue()
+    q.been[0].match.lat, q.been[0].match.lon = 40.7, -73.9
+    q.been[0].candidates = [
+        PlaceCandidate(place_id=i, name=i, address="", category="x", lat=40.7, lon=-73.9) for i in "xy"
+    ]
+    q.been[0].visit_refs = ["uuid-b1"]
+    client = TestClient(create_app(q, Ledger(":memory:"), street_map=Map()))
+    r = client.get("/api/map?ref=uuid-b1")
+    assert r.headers["content-type"].startswith("image/svg+xml") and r.text == "<svg>(40.7, -73.9) ['Lilia'] False</svg>"
+    assert "['1', '2'] True" in client.get("/api/map?ref=uuid-b1&choices=1&tall=1").text
+    assert client.get("/api/map?ref=nope").status_code == 404
+    assert TestClient(create_app(q, Ledger(":memory:"))).get("/api/map?ref=uuid-b1").status_code == 404
+
+
+def test_places_link_to_their_photos_on_google_maps():
+    def link(**kw):
+        q = _queue()
+        q.been[0].match = PlaceCandidate(**{"name": "Joe & Co", "address": "7 Carmine St", "category": "x", **kw})
+        return TestClient(create_app(q, Ledger(":memory:"))).get("/api/queue").json()["been"][0]["maps"]
+
+    base = "https://www.google.com/maps/search/?api=1&query=Joe+%26+Co%2C+7+Carmine+St"
+    assert link(place_id="ChIJabc") == base + "&query_place_id=ChIJabc"
+    assert link(place_id="overture:1") == base  # not an id Google knows

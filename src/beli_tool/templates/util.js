@@ -5,6 +5,8 @@ export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCode
 
 export const photoUrl = ref => `/api/photo/${encodeURIComponent(ref)}`;
 
+export const mapUrl = (ref, options) => `/api/map?${new URLSearchParams({ref, ...options})}`;
+
 export function facts(visitDate, address){
   const day = visitDate && new Date(visitDate + 'T12:00')
     .toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'});

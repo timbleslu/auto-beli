@@ -11,6 +11,7 @@ from beli_tool.models import MatchedPlace, PlaceCandidate, RawPlace
 # Photographed on this many different days = home or work, not a restaurant.
 _HOME_DAYS = 15
 _GALLERY_CAP = 6
+_ROUGH_REACH_M = 100.0
 
 
 @dataclass
@@ -54,12 +55,15 @@ def build_queue(
     # Every save counts as evidence, resolved or not, handled or not.
     saved = SavedPlaces([Save(m.raw, m.match) for m in wanted + q.review] + list(beli))
     handled = ledger.handled_ids("been")
-    fresh = [r for r in photo_raws if not any(visit_id(ref) in handled for ref in r.photo_refs)]
+    fresh = [
+        r for r in photo_raws
+        if not any(visit_id(ref) in handled for ref in r.photo_refs or [r.photo_ref])
+    ]
     # The cap is there to bound lookups that cost money.
     local = getattr(client, "local", False)
     visits, q.left_out = select_visits(fresh, saved, None if local else max_visits)
     if local:
-        client.prefetch_nearby([(r.lat, r.lon) for r in visits])
+        client.prefetch_nearby([(r.lat, r.lon) for r in visits if not r.rough])
         if client.problem:
             q.notice = (
                 f"{client.problem}, so only your saved places are matched. "
@@ -114,11 +118,23 @@ def select_visits(
     labels_work = any(r.food for r in raws)
     days: dict[tuple, set[date]] = defaultdict(set)
     for r in raws:
-        days[_block(r)].add(r.visit_date)
+        if not r.rough:
+            days[_block(r)].add(r.visit_date)
 
     near_saved, other = [], []
-    left_out = {"home": 0, "no_food": 0, "older": 0}
+    left_out = {"home": 0, "no_food": 0, "rough": 0, "older": 0}
     for r in raws:
+        if r.rough:
+            # You were somewhere around here: only worth asking about a place you
+            # saved around then.
+            if any(
+                d <= _ROUGH_REACH_M and s.closeness(r.visit_date) >= 0.5
+                for d, s in saved.near(r.lat, r.lon) if not s.ranked
+            ):
+                near_saved.append(r)
+            elif r.photo_refs:
+                left_out["rough"] += 1
+            continue
         food = r.food or not labels_work or r.food is None
         # In a city there's always a saved place nearby, so without food in the
         # photos that only counts if it was saved around then.
@@ -159,7 +175,7 @@ def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
     cards = []
     for group in groups.values():
         group.sort(key=lambda m: m.raw.visit_date or date.min, reverse=True)
-        best = max(group, key=_strength)
+        best = max(group, key=lambda m: (not m.raw.rough, _strength(m)))
         refs = [ref for m in group for ref in m.raw.photo_refs]
         raw = best.raw.model_copy(
             update={
@@ -172,9 +188,10 @@ def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
         cards.append(best.model_copy(update={"raw": raw, "visit_refs": visit_refs}))
     # Saved places by strength of evidence, then newest first. Where a ranked
     # place is among the options it's probably that one, so nothing's left to do.
+    # Visits known only from the Timeline come after all of those.
     cards.sort(
         key=lambda m: (
-            _strength(m), not any(c.ranked for c in m.candidates), m.raw.visit_date or date.min
+            not m.raw.rough, _strength(m), not any(c.ranked for c in m.candidates), m.raw.visit_date or date.min
         ),
         reverse=True,
     )

@@ -139,7 +139,7 @@ def test_a_saved_place_beats_a_nearer_unsaved_one():
     client = FakeClient(nearby=[_place("near", "Deli", 5), _place("Lilia", "Lilia", 40)])
     m = match_photo_cluster(_visit(), client, SavedPlaces([_saved("Lilia", 40)]))
     assert m.status == "confident" and m.match.name == "Lilia"
-    assert m.match.why == "On your Want to go list"
+    assert m.match.why == "Want to go list"
     assert [c.name for c in m.candidates] == ["Deli"]  # still offered under "Wrong place?"
 
 
@@ -148,7 +148,7 @@ def test_the_one_saved_around_the_visit_beats_one_saved_long_ago():
     saves = SavedPlaces([_saved("Alpha", 10, on=date(2023, 1, 1)), _saved("Beta", 30, on=date(2026, 4, 9))])
     m = match_photo_cluster(_visit(), client, saves)
     assert m.status == "confident" and m.match.name == "Beta"
-    assert m.match.why == "On your Want to go list, saved 3 days before"
+    assert m.match.why == "Want to go list, saved 3 days before"
 
 
 def test_two_equally_likely_saved_places_are_put_to_the_user():
@@ -174,7 +174,7 @@ def test_save_timing_wording():
     def why(start, end=None):
         s = _saved("X")
         s.raw.saved_from, s.raw.saved_to = start, end or start
-        return s.why(VISIT).removeprefix("On your Want to go list")
+        return s.why(VISIT).removeprefix("Want to go list")
 
     assert why(VISIT) == ", saved that day"
     assert why(date(2026, 4, 13)) == ", saved 1 day after"
@@ -209,7 +209,7 @@ def test_beli_save_from_around_the_visit_beats_a_closer_place():
     lilia = _beli("Lilia", 50, saved=date(2026, 4, 9), link="https://beli.app.link/l")
     m = match_photo_cluster(_VISIT, client, SavedPlaces([lilia]))
     assert m.status == "confident" and m.match.name == "Lilia"
-    assert m.match.why == "On your Want to Try list, saved 3 days before"
+    assert m.match.why == "Want to Try list, saved 3 days before"
     # Beli's own entry replaces the map's, so the link and id carry over once.
     assert m.match.link == "https://beli.app.link/l" and m.match.place_id == "g-Lilia"
     assert [c.name for c in m.candidates] == ["Bedford Deli"]
