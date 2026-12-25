@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from beli_tool import __version__
 from beli_tool.clustering import haversine_m
 from beli_tool.ledger import Ledger
+from beli_tool.matcher import SEARCHES
 from beli_tool.models import MatchedPlace, PlaceCandidate
 from beli_tool.pipeline import Queue, merge_visits, visit_id
 from beli_tool.places_client import PlacesError
@@ -113,8 +114,14 @@ def _serialize(m: MatchedPlace) -> dict:
         "note": m.raw.note,
         "maps": _google_maps(m.match) if m.match else None,
         "search": m.raw.search,
+        "miles": _miles(m.raw.search),
+        "last_search": m.raw.search == max(SEARCHES),
         "candidates": [_option(c) for c in m.candidates],
     }
+
+
+def _miles(search: int) -> int | None:
+    return SEARCHES[search].miles if search else None
 
 
 def _option(c: PlaceCandidate) -> dict:
@@ -265,7 +272,8 @@ def create_app(
         path = photo_resolver(uuid, size) if photo_resolver else None
         if not path:
             return Response(status_code=404)
-        return FileResponse(path)
+        # The page draws the same photos over and over.
+        return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/map")
     def visit_map(ref: str, choices: bool = False, height: int = Query(150, ge=80, le=1000), _=Depends(guard)):
@@ -284,10 +292,14 @@ def create_app(
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "max-age=600"})
 
     @app.get("/api/queue")
-    def get_queue(_=Depends(guard)) -> dict:
+    def get_queue(keep: str | None = None, _=Depends(guard)) -> dict:
+        """keep: a photo on the card being looked at, which stays on top."""
         q = state["queue"]
         handled, to_rank = ledger.handled_ids("been"), ledger.to_rank()
         been = _visible(q.been, handled, {p["place_id"] for p in to_rank})
+        top = next((i for i, m in enumerate(been) if keep in m.raw.photo_refs), 0) if keep else 0
+        if top:
+            been.insert(0, been.pop(top))
         return {
             "version": __version__,
             "can_rescan": rebuild is not None,
@@ -352,13 +364,13 @@ def create_app(
 
     @app.post("/api/none")
     def none(req: NoneReq, _=Depends(guard)) -> dict:
-        """None of the places on the card: search wider. Says how wide it got, or
-        0 if there's nothing more to offer."""
+        """None of the places on the card: look further. Says which search found
+        something and how far that looks, or 0 if there's nothing more to offer."""
         ledger.split(req.photo_refs, req.not_places, req.search + 1)
         ref = req.photo_refs[0]
         search = next((m.raw.search for m in deal().been if ref in m.raw.photo_refs), 0)
         log.info("none of %d place(s); search %d -> %d", len(req.not_places), req.search, search)
-        return {"search": search}
+        return {"search": search, "miles": _miles(search)}
 
     @app.post("/api/unsplit")
     def unsplit(req: SplitReq, _=Depends(guard)) -> dict:
@@ -370,9 +382,7 @@ def create_app(
     @app.post("/api/drop")
     def drop(req: SplitReq, _=Depends(guard)) -> dict:
         """Not food: never ask about these photos again."""
-        ledger.split(req.photo_refs)  # so that the rest of their visit stays
-        for ref in req.photo_refs:
-            ledger.mark_dismissed(visit_id(ref), "Not food", "been")
+        ledger.drop(req.photo_refs)
         deal()
         log.info("dropped %d photo(s)", len(req.photo_refs))
         return {"ok": True}

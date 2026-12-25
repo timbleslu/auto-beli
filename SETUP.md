@@ -166,11 +166,16 @@ for a laptop; on a phone, scroll the card.
 - **No** (swipe left, or ←) asks which nearby place it was. Click it, or press its
   number.
 - **Look harder** (or `0`), if it was none of these, looks further each time:
-  1. Places you saved on Beli in the two weeks before and after, wherever they are.
-  2. Then the card goes to the end. When it comes up again, it lists places within
-     0.3 miles and what you saved within three months.
-  3. **Still no** moves the photos to **Couldn't place**, under Rank. There you can
+  1. Up to 2 miles: places you saved on Beli in the two weeks before and after.
+  2. Up to 5 miles: what you saved within three months, and every restaurant within
+     500 m.
+  3. Up to 15 miles: anything on your Beli lists, and every restaurant within 1 km.
+  4. **Still no** moves the photos to **Couldn't place**, under Rank. There you can
      search for the restaurant by name, put the photos back in Check, or drop them.
+
+  A step with nothing new to show is skipped. The first time, the card stays and shows
+  what it found. After that it goes to the end, and has looked further when it comes
+  back.
 - **Not food** (or `f`) drops all the photos on the card for good. It's the only
   answer that does; the others keep them.
 - **Checkboxes** take some photos off a card: check them, or a date for that whole

@@ -1,7 +1,9 @@
-"""One card per restaurant, splitting it, and what "None of these" leads to."""
+"""One card per restaurant, splitting it, and how far "Look harder" looks."""
 from datetime import date, datetime, timedelta
 
 from fastapi.testclient import TestClient
+
+import pytest
 
 from beli_tool import pipeline
 from beli_tool.clustering import PhotoPoint
@@ -128,7 +130,7 @@ def test_a_card_the_user_took_photos_off_is_not_asked_about_two_places_again():
     assert [(c["photo_refs"], c["mixed"]) for c in _cards(app)] == [(["a", "b"], False)]
 
 
-# ---- none of these ----
+# ---- look harder ----
 
 VISIT = _meal((2026, 4, 10), "a", "b")
 SAVES = [
@@ -138,6 +140,7 @@ SAVES = [
     _saved("Month later", 3000, date(2026, 5, 10)),
     _saved("Long ago", 3000, date(2025, 1, 1)),
     _saved("Long ago, near", 300, date(2025, 1, 1)),
+    _saved("That day, far away", 160_000, date(2026, 4, 10)),  # 100 miles
 ]
 
 
@@ -147,13 +150,43 @@ def _none(app, card):
     return app.post("/api/none", json=body).json()["search"]
 
 
-def test_none_of_these_offers_what_was_saved_around_then_wherever_it_is():
+def test_each_time_it_looks_further_and_never_past_the_last_distance():
     app = _app([VISIT], Map(Lilia=0, Diner=400), SAVES)
-    assert _none(app, _cards(app)[0]) == 1
-    [card] = _cards(app)
-    assert _choices(card) == ["Before", "After", "Ranked since"]
-    assert card["candidates"][0]["why"] == "Saved 2 days before · 1.9 mi away"
-    assert card["candidates"][2]["ranked"]
+    shown = []
+    for search in (1, 2, 3, 0):
+        assert _none(app, _cards(app)[0]) == search
+        shown += [(c["miles"], c["last_search"], _choices(c)) for c in _cards(app)]
+    assert shown == [
+        (2, False, ["Before"]),
+        (5, False, ["Ranked since", "Long ago, near", "Month later", "Diner"]),
+        (15, True, ["After", "Long ago"]),
+    ]
+
+
+def test_an_option_says_when_it_was_saved_and_how_far_it_is():
+    app = _app([VISIT], Map(Lilia=0), SAVES)
+    _none(app, _cards(app)[0])
+    assert _cards(app)[0]["candidates"][0]["why"] == "Saved 2 days before · 1.9 mi"
+    _none(app, _cards(app)[0])
+    assert next(c for c in _cards(app)[0]["candidates"] if c["name"] == "Ranked since")["ranked"]
+
+
+def test_what_an_older_version_offered_from_far_away_is_gone():
+    """It had two searches, and the first one had no limit."""
+    ledger = Ledger(":memory:")
+    ledger.split(["a", "b"], ["Lilia"], 1)
+    app = _app([VISIT], Map(Lilia=0), [_saved("Far", 160_000, date(2026, 4, 10))], ledger)
+    assert _cards(app) == [] and len(app.get("/api/queue").json()["unplaced"]) == 1
+
+
+def test_photos_in_couldnt_place_stay_there_now_that_there_is_a_third_search(tmp_path):
+    ledger = Ledger(tmp_path / "db")
+    ledger.conn.execute("PRAGMA user_version = 1")
+    ledger.split(["a", "b"], ["Lilia"], 3)
+    for _ in range(2):  # and only what that version put there
+        ledger = Ledger(tmp_path / "db")
+        app = _app([VISIT], Map(Lilia=0), SAVES, ledger)
+        assert _cards(app) == [] and len(app.get("/api/queue").json()["unplaced"]) == 1
 
 
 def test_after_that_the_card_goes_last_and_searches_wider():
@@ -164,7 +197,7 @@ def test_after_that_the_card_goes_last_and_searches_wider():
     first, wide = _cards(app)
     assert first["name"] == "Farm"
     # Nothing that was already turned down, and the user's own places first.
-    assert _choices(wide) == ["Long ago, near", "Month later", "Diner"]
+    assert _choices(wide) == ["Ranked since", "Long ago, near", "Month later", "Diner"]
 
 
 def test_saved_places_come_first_even_if_only_one_visit_was_near_the_save():
@@ -177,7 +210,7 @@ def test_saved_places_come_first_even_if_only_one_visit_was_near_the_save():
 def test_still_no_leaves_it_to_the_user():
     ledger = Ledger(":memory:")
     app = _app([VISIT], Map(Lilia=0, Diner=400), SAVES, ledger)
-    assert [_none(app, _cards(app)[0]) for _ in range(3)] == [1, 2, 0]
+    assert [_none(app, _cards(app)[0]) for _ in range(4)] == [1, 2, 3, 0]
     assert _cards(app) == []
     app = _app([VISIT], Map(Lilia=0, Diner=400), SAVES, ledger)  # still there after a restart
     [left] = app.get("/api/queue").json()["unplaced"]
@@ -199,7 +232,7 @@ def test_still_no_leaves_it_to_the_user():
 
 def test_a_search_that_finds_nothing_is_skipped():
     app = _app([VISIT], Map(Lilia=0, Diner=400))
-    assert _none(app, _cards(app)[0]) == 2  # no saves around then
+    assert _none(app, _cards(app)[0]) == 2  # no saves around then, so it goes on
     app = _app([VISIT], Map(Lilia=0))
     assert _none(app, _cards(app)[0]) == 0
 
@@ -304,3 +337,31 @@ def test_an_unclear_visit_is_only_compared_with_ones_that_share_an_option(monkey
     visits.append(_meal((2026, 5, 1), "again", metres=16))
     q = build_queue([], visits, places, Ledger(":memory:"))
     assert len(q.been) == n and len(compared) <= 2
+
+
+@pytest.mark.parametrize("change", ["drop", "split"])
+def test_photos_taken_off_a_card_that_looked_harder_stay_off(change):
+    app = _app([_meal((2026, 4, 10), "a", "b", "c")], Map(Lilia=0, Diner=400), SAVES)
+    _none(app, _cards(app)[0])
+    app.post(f"/api/{change}", json={"photo_refs": ["b"]})
+    card = next(c for c in _cards(app) if "a" in c["photo_refs"])
+    assert card["photo_refs"] == ["a", "c"] and card["search"] == 1
+
+
+def test_a_change_only_redoes_the_cards_it_touches(monkeypatch):
+    """Redoing all of them took half a second in a big library, on every click."""
+    app = _app([_meal((2026, 4, 1), f"a{i}", f"b{i}", metres=1000 * i) for i in range(50)], Map(**{f"P{i}": 1000 * i for i in range(50)}))
+    made = []
+    merge_visits = pipeline.merge_visits
+    monkeypatch.setattr(pipeline, "merge_visits", lambda group: made.append(1) or merge_visits(group))
+    app.post("/api/drop", json={"photo_refs": ["b7"]})
+    assert len(_cards(app)) == 50 and len(made) <= 2
+
+
+def test_the_card_being_looked_at_stays_on_top_however_far_down_it_belongs():
+    others = [_meal((2026, 1, 1), f"o{i}", metres=1000 * i) for i in range(1, 80)]
+    app = _app([VISIT, *others], Map(Lilia=0, Diner=400, **{f"P{i}": 1000 * i for i in range(1, 80)}))
+    _none(app, next(c for c in _cards(app) if "a" in c["photo_refs"]))  # nothing saved, so it goes last
+    data = app.get("/api/queue", params={"keep": "b"}).json()
+    assert data["been"][0]["photo_refs"] == ["a", "b"] and len(data["been"]) == 50 and data["to_check"] == 80
+    assert not any("a" in c["photo_refs"] for c in _cards(app))

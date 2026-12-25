@@ -15,7 +15,7 @@ const LEFT_OUT = {
 };
 const SWIPE = 90;     // px that count as an answer
 const FLICK = 0.5;    // px per ms that do too
-let drawn = '';
+let drawn = '';      // what's shown when there are no cards
 let drag = null;
 let flying = false;
 let sending = false;  // waiting for the Mac to say what comes next
@@ -23,28 +23,67 @@ const picked = new Set();  // the photos checked on the card
 let dragged = 0;     // when the last drag ended, as its click still comes
 
 const choosing = it => it.asking || it.status === 'ambiguous';
-// The places you'd saved around then can be anywhere, so they're not on a map.
+// The places you'd saved around then can be miles away, so they're not on a map.
 const hasMap = it => it.search !== 1;
 const mapKind = it => `${choosing(it)}${!it.photo_refs.length}`;
 const heights = {};  // kind of card -> how tall its map is, for a width of 360
-const mapOf = it => mapUrl(it.map_ref ?? it.visit_refs[0], {...(choosing(it) && {choices:1}), height:heights[mapKind(it)]});
+// `pins` is only there so that a new list of places gets a new map, not the browser's old one.
+const pins = it => (choosing(it) ? it.candidates.map(c => c.place_id).join() : it.place_id).split('').reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
+const mapOf = it => mapUrl(it.map_ref ?? it.visit_refs[0], {...(choosing(it) && {choices:1}), height:heights[mapKind(it)], pins:pins(it)});
 const top = () => document.querySelector('.card.live');
 
 export const deckBusy = () => Boolean(drag || flying || sending || picked.size || viewing());
 
+/* A card that's still the same stays as it is, down to the photos that were loaded
+   and how far they were scrolled. */
 export function drawDeck(fresh){
-  const [it, next] = state.deck;
-  const look = JSON.stringify([it?.key, it?.name, it?.photo_refs, it && choosing(it), it?.search, next?.key, it ? 0 : state.other]);
-  if(look === drawn && !fresh) return;
-  drawn = look;
+  const [it, after] = state.deck;
+  const check = $('check');
   state.keep = it?.photo_refs[0];
   for(const ref of picked) if(!it?.photo_refs.includes(ref)) picked.delete(ref);
-  $('check').innerHTML = !it ? emptyDeck()
-    : `<div class="stack">${next ? card(next) : ''}${card(it, !choosing(it))}</div>`
-      + answers(it);
   document.body.classList.toggle('all-checked', state.loaded && !it);
-  if(it) markPicked();
-  if(it) drawMaps(next ? [next, it] : [it]);
+  if(!it){
+    const empty = emptyDeck();
+    if(empty !== drawn) check.innerHTML = empty;
+    drawn = empty;
+    return;
+  }
+  drawn = '';
+  if(!check.querySelector('.stack')) check.innerHTML = '<div class="stack"></div><div class="answer"></div>';
+  const stack = check.querySelector('.stack');
+  const had = [...stack.children];
+  const cards = (after ? [after, it] : [it]).map(card);
+  const els = cards.map(html => had.find(el => el.html === html) ?? newCard(html));
+  if(had.length && !had.includes(els.at(-1))) carryOver(had.at(-1), els.at(-1));
+  had.filter(el => !els.includes(el)).forEach(el => el.remove());
+  els.forEach((el, i) => { if(stack.children[i] !== el) stack.insertBefore(el, stack.children[i] ?? null); });
+  els.at(-1).querySelector('.thumbs')?.scrollTo(els.at(-1).scrolled ?? {});
+  delete els.at(-1).scrolled;
+  markPicked(fresh);
+  drawMaps(after ? [after, it] : [it]);
+}
+function newCard(html){
+  const box = document.createElement('template');
+  box.innerHTML = html;
+  const el = box.content.firstElementChild;
+  el.html = html;
+  return el;
+}
+function carryOver(old, el){  // the same card with some photos gone, usually
+  const loaded = new Map([...old.querySelectorAll('img[src^="/api/photo"]')].map(img => [img.getAttribute('src'), img]));
+  let same = 0;
+  el.querySelectorAll('.photo img').forEach(img => {
+    const was = loaded.get(img.getAttribute('src'));
+    if(!was) return;
+    same++;
+    was.className = img.className;
+    if(img.dataset.photo) was.dataset.photo = img.dataset.photo;
+    img.replaceWith(was);
+  });
+  const strip = old.querySelector('.thumbs');
+  if(same && strip) el.scrolled = {top:strip.scrollTop, left:strip.scrollLeft};
+  const [map, was] = [el, old].map(card => card.querySelector('.map'));
+  if(same && map && map.dataset.pins === was?.dataset.pins) map.replaceWith(was);
 }
 
 // Drawn to fit the space the layout left for it, which depends on the screen.
@@ -53,7 +92,8 @@ function drawMaps(cards){
   document.querySelectorAll('.stack .map').forEach((box, i) => {
     const it = shown[i];
     heights[mapKind(it)] = Math.min(1000, Math.max(80, Math.round(36 * box.clientHeight / box.clientWidth) * 10));
-    box.querySelector('img').src = mapOf(it);
+    const img = box.querySelector('img');
+    if(img.getAttribute('src') !== mapOf(it)) img.src = mapOf(it);
   });
   // One of a new area takes a few seconds, so ask for the next few early.
   // One at a time: a browser has few connections, and answers need one too.
@@ -81,16 +121,16 @@ function answers(it){
     + (picked.size === n ? button('', 'data-picked="split" disabled', 'Somewhere else', '', 'Leave one unchecked')
       : button('', 'data-picked="split"', 'Somewhere else', 'S', `Give ${countPhotos(picked.size)} ${picked.size > 1 ? 'their' : 'its'} own card`))}</div>`;
   const none = !n ? ['None of these', '0', "Don't ask again"]
-    : it.search === 2 ? ['Still no', '0', 'Decide later'] : ['Look harder', '0', 'None of these'];
+    : it.last_search ? ['Still no', '0', 'Decide later'] : ['Look harder', '0', 'None of these'];
   return `<div class="answer">${choosing(it)
     ? notFood + button('', 'data-choice="none"', ...none)
     : button('', 'data-answer="no"', '← No', '', it.candidates.length ? 'See other places' : n ? 'Look harder' : "Don't ask again") + notFood
       + button('primary', 'data-answer="yes"', 'Yes →', '', 'Add to Rank')}</div>`;
 }
 
-function card(it, live = false){
+function card(it){
   const refs = it.photo_refs;
-  const map = `<figure class="map"><img alt="Map of where this was" draggable="false"
+  const map = `<figure class="map" data-pins="${pins(it)}"><img alt="Map of where this was" draggable="false"
     onerror="this.parentNode.remove()"><figcaption>© OpenStreetMap, Overture</figcaption></figure>`;
   const photo = `<div class="photo" data-at="0">
     ${refs.length ? `<img alt="Your photo" draggable="false" src="${photoUrl(refs[0], 'medium')}">` : map}
@@ -101,11 +141,11 @@ function card(it, live = false){
   const hint = it.mixed && refs.length > 1 ? '<p>From two places? Check the photos that belong somewhere else.</p>' : '';
   if(choosing(it)) return `<article class="card choosing">${photo}<div class="side">
     <div class="text"><h2>${it.search === 1 ? 'Saved around then?' : 'Which one was it?'}</h2>
-      ${it.search === 2 ? '<p>A wider search this time.</p>' : ''}${day}${hint}</div>${refs.length && hasMap(it) ? map : ''}
+      ${it.search ? `<p>Up to ${it.miles} miles away.</p>` : ''}${day}${hint}</div>${refs.length && hasMap(it) ? map : ''}
     <div class="choices">${it.candidates.map((c, i) =>
       `<div class="choice"><button class="btn" data-choice="${i}">${i + 1}. ${esc(c.name)}${c.why ? `<small>${esc(c.why)}</small>` : ''}</button>
         <a href="${esc(c.maps)}" target="_blank" rel="noreferrer">Photos</a></div>`).join('')}</div></div></article>`;
-  return `<article class="card ${live ? 'live' : ''}">${photo}<div class="side">
+  return `<article class="card">${photo}<div class="side">
     <div class="text"><h2>${esc(it.name)}?</h2>${it.why ? `<p>${esc(it.why)}</p>` : ''}
     ${it.note ? `<p>${esc(it.note)}</p>` : ''}
     ${day}${hint}
@@ -167,13 +207,14 @@ function done(it){
   state.deck = state.deck.filter(other => other !== it);
   draw();
 }
-/* None of these: next come the places saved around then, after that a wider search
-   once the other cards are done, and then it's up to the user. */
-const NEXT = {
-  1: "None of those. Here's what you'd saved around then.",
-  2: 'Set aside. It comes back last, with a wider search.',
-  0: "Moved to Couldn't place, under Rank.",
-};
+/* Look harder: the first time, the card stays and shows the places saved around then,
+   or whatever the nearest search with something new finds. After that it's set aside
+   for a wider one once the other cards are done, and then it's up to the user. */
+const next = (first, {search, miles}) =>
+  !search ? "Moved to Couldn't place, under Rank."
+  : !first ? `Set aside. It comes back last, looking up to ${miles} miles away.`
+  : search === 1 ? `Here's what you'd saved around then, up to ${miles} miles away.`
+  : `Now looking up to ${miles} miles away.`;
 async function none(it){
   if(sending) return;
   const {photo_refs, search} = it;
@@ -181,9 +222,9 @@ async function none(it){
   sending = true;
   const button = document.querySelector('.answer [data-choice=none], .answer [data-answer=no]');
   button.textContent = 'Looking…';  // a new area can take a few seconds
-  await act('/api/none', {photo_refs, not_places, search}, next => {
-    if(next.search !== 1) state.keep = null;
-    return {text:NEXT[next.search], undo:{path:'/api/unsplit', body:{photo_refs}}};
+  await act('/api/none', {photo_refs, not_places, search}, found => {
+    if(search || !found.search) state.keep = null;
+    return {text:next(!search, found), undo:{path:'/api/unsplit', body:{photo_refs}}};
   });
   sending = false;
   if(button.isConnected) drawDeck(true);  // it didn't get through
@@ -261,7 +302,7 @@ function strip(it){
       return `<div class="thumb"><img alt="" draggable="false" loading="lazy" data-photo="${i}" class="${i ? '' : 'on'}" src="${photoUrl(ref)}">${check(`data-pick="${esc(ref)}"`, 'Select this photo')}</div>`;
     }).join('')).join('')}</div>`;
 }
-function markPicked(){
+function markPicked(fresh){
   const it = state.deck[0];
   const card = document.querySelector('.stack .card:last-child');
   card.querySelectorAll('[data-pick]').forEach(box => { box.checked = picked.has(box.dataset.pick); });
@@ -272,9 +313,13 @@ function markPicked(){
     box.indeterminate = n > 0 && n < photos.length;
   });
   // The question is now about these photos, so the rest of the card waits.
-  card.classList.toggle('live', !choosing(it) && !picked.size);
+  document.querySelectorAll('.stack .card').forEach(el => el.classList.toggle('live', el === card && !choosing(it) && !picked.size));
   card.querySelector('.side').inert = picked.size > 0;
-  document.querySelector('#check > .answer').outerHTML = answers(it);
+  const box = document.querySelector('#check > .answer');
+  const buttons = answers(it);
+  if(box.buttons === buttons && !fresh) return;  // redrawn mid-click, a button misses the click
+  box.outerHTML = buttons;
+  document.querySelector('#check > .answer').buttons = buttons;
 }
 export function uncheckAll(){
   if(!picked.size) return;

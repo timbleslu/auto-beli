@@ -1,6 +1,6 @@
 /* Couldn't place: photos that even the widest search had no restaurant for. Find it
    by name, have them asked about again, or drop them. */
-import {act, state} from './app.js';
+import {act, draw, state} from './app.js';
 import {dropPhotos} from './split.js';
 import {esc, facts, photoUrl, countPhotos} from './util.js';
 import {view} from './viewer.js';
@@ -54,10 +54,13 @@ box.addEventListener('click', e => {
   const {photo_refs, visit_refs, visit_date, lat, lon} = row.unplaced;
   if(e.target.matches('.place > img')) return view(photo_refs, 0);
   const {do:what, pick} = e.target.closest('button')?.dataset ?? {};
+  const settled = () => { state.unplaced = state.unplaced.filter(u => u !== row.unplaced); draw(); };
+  if(what) settled();
   if(what === 'again') return act('/api/ask-again', {photo_refs}, {text:'Back in Check, from the start.'});
   if(what === 'drop') return dropPhotos(photo_refs);
   if(!pick) return;
   const name = row.querySelector('input').value.trim();
+  settled();
   const place = pick === 'typed' ? {place_id:`typed:${name.toLowerCase()}`, name, address:'', link:null, lat, lon} : row.found[pick];
   if(place.ranked){
     const ids = {visit_refs, bucket:'been', name:place.name};

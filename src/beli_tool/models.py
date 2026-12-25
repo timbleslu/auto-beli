@@ -23,7 +23,7 @@ class RawPlace(BaseModel):
     split: str | None = None  # set when the user put these photos on their own card
     sorted: bool = False  # the user has been through these photos and taken some out
     not_places: frozenset[str] = frozenset()  # places the user said these aren't from
-    # How far to look: 0 nearby, then what "None of these" asks for (see matcher.SEARCHES).
+    # How far to look: 0 nearby, then what "Look harder" asks for (see matcher.SEARCHES).
     search: int = 0
     rough: bool = False  # the position is only good to about a block
     note: str | None = None  # shown on the card
