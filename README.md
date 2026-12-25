@@ -40,8 +40,16 @@ console, so that file is the record of what it did.
 
 ## Install
 
-**From source** (the only way to get this fork's matching):
-`python3 -m venv .venv && . .venv/bin/activate && pip install -e .`
+**From the terminal** (the only way to get this fork's matching). No Python
+needed: [`uv`](https://docs.astral.sh/uv/) downloads its own.
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+~/.local/bin/uv tool install --python 3.13 https://github.com/timbleslu/auto-beli/archive/refs/heads/claude/gracious-fermi-jq9j3a.zip
+```
+
+Then `~/.local/bin/beli-tool run`. To update, run the second line again with
+`--reinstall`. To work on the code: `pip install -e .` in a Python 3.11+ venv.
 
 **As an app (no terminal):** the original project's build, without the matching
 described above. Download from the
