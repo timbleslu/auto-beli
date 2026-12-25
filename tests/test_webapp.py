@@ -324,7 +324,7 @@ def test_ranking_a_confirmed_place_logs_its_details_after_a_rescan():
 def test_page_files_and_qr_code_need_the_token():
     app = create_app(_queue(), Ledger(":memory:"), token="s3cret", phone_url="http://x/?t=s3cret")
     paths = ("/assets/app.js", "/assets/deck.js", "/assets/rank.js", "/assets/util.js",
-             "/assets/style.css", "/api/qr")
+             "/assets/style.css", "/api/qr", "/api/done")
     assert {TestClient(app).get(p).status_code for p in paths} == {403}
     client = TestClient(app)
     client.get("/?t=s3cret")
@@ -373,3 +373,48 @@ def test_places_link_to_their_photos_on_google_maps():
     base = "https://www.google.com/maps/search/?api=1&query=Joe+%26+Co%2C+7+Carmine+St"
     assert link(place_id="ChIJabc") == base + "&query_place_id=ChIJabc"
     assert link(place_id="overture:1") == base  # not an id Google knows
+
+
+def test_not_food_settles_one_visit_and_keeps_asking_about_the_others():
+    from beli_tool.pipeline import merge_visits
+
+    def visit(ref, day):
+        raw = RawPlace(source="photos", lat=40.7, lon=-73.9, visit_date=date(2026, 4, day),
+                       photo_count=2, photo_ref=ref, photo_refs=[ref, ref + "-2"])
+        return _queue().been[0].model_copy(update={"raw": raw})
+
+    client = TestClient(create_app(Queue(been=[merge_visits([visit("a", 1), visit("b", 9)])]), Ledger(":memory:")))
+
+    def cards():
+        return client.get("/api/queue").json()["been"]
+
+    (card,) = cards()
+    assert card["photo_refs"] == ["b", "b-2", "a", "a-2"]
+    assert card["photo_visits"] == ["b", "b", "a", "a"]
+
+    body = {"visit_refs": ["b"], "bucket": "been", "name": "Not food"}
+    client.post("/api/skip", json=body)
+    (card,) = cards()
+    assert (card["photo_refs"], card["visit_refs"], card["visit_date"]) == (["a", "a-2"], ["a"], "2026-04-01")
+    client.post("/api/skip", json={**body, "visit_refs": ["a"]})
+    assert cards() == []
+    client.post("/api/undo", json=body)
+    assert cards()[0]["visit_refs"] == ["b"]
+
+
+def test_what_you_wrote_can_be_found_after_a_place_leaves_the_list(tmp_path):
+    client = TestClient(create_app(_queue(), Ledger(tmp_path / "l.sqlite")))
+    client.post("/api/confirm", json=_LILIA)
+    client.post("/api/review", json={"place_id": "b1", "review": "Get the agnolotti"})
+    assert client.get("/api/done").json() == []
+    client.post("/api/added", json={"place_id": "b1", "name": "Lilia", "bucket": "been"})
+
+    # Also the next time the tool runs.
+    client = TestClient(create_app(Queue(), Ledger(tmp_path / "l.sqlite")))
+    assert client.get("/api/queue").json()["done"] == 1
+    assert client.get("/api/done").json() == [{**_LILIA, "review": "Get the agnolotti", "removed": False}]
+    client.post("/api/confirm", json=_LILIA)  # Put back
+    assert client.get("/api/done").json() == []
+    assert _to_rank(client)[0]["review"] == "Get the agnolotti"
+    client.post("/api/skip", json={"place_id": "b1", "name": "Lilia", "bucket": "been"})
+    assert client.get("/api/done").json()[0]["removed"] is True

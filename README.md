@@ -93,8 +93,10 @@ Pushing a `v*` tag builds and publishes it via GitHub Actions (`.github/workflow
 2. The page opens in your browser. Scan the code on it to use your phone too
    (same Wi-Fi); the two stay in step.
 3. **Check**: swipe right (or →) if that's the place, left (or ←) if not.
-   Left asks which nearby place it was, or drops the photos.
-4. **Rank**: type a review for a confirmed place, easiest on the laptop. On the
+   Left asks which nearby place it was, or drops the photos. **Not food** drops
+   them right away.
+4. **Rank**: type a review of a confirmed place, easiest on the laptop. It's kept
+   on your Mac, also after you've ranked the place (see **Done**). On the
    phone, **Rank in Beli** opens Beli with your review copied, ready to paste.
    Beli gives some places a direct link; for the rest the name is copied first,
    for its search, and the review is one more tap. **Undo** if you didn't get to it.

@@ -164,6 +164,8 @@ network from browsing your photos and location history. It changes every run.
 - **Yes** (swipe right, or →) sends the place to Rank.
 - **No** (swipe left, or ←) asks which nearby place it was. "None of these" drops
   the photos; the place can still be suggested for another visit.
+- **Not food** (or `f`) drops the photos without asking which place it was. If the
+  card covers several visits, only the visit on screen is dropped.
 - Tap the right or left side of the photo to see the others from that visit.
 - On the map, the blue dot is where the photos were taken and the pin is the
   restaurant. A pale circle means the position is from your Timeline, so it's rough.
@@ -171,11 +173,15 @@ network from browsing your photos and location history. It changes every run.
 
 **Rank** lists what you confirmed:
 
-- Type a review if you want one. It saves as you type and shows up on your phone.
+- Type a review of the restaurant if you want one. It's for Beli's Notes, which is
+  one per restaurant; a caption on a photo is separate, and added in Beli. It saves
+  as you type and shows up on your phone.
 - **Rank in Beli** (on the phone) copies the review, opens the place in Beli and
   takes it off the list. If Beli doesn't open on the place itself, tap **Copy
   name** and use its search.
 - **Remove** means it's the right place but you don't want to rank it.
+- **Done**, at the bottom, keeps every place that has left the list and what you
+  wrote about it. **Put back** returns one to the list.
 
 **Undo** at the bottom (or `z`) takes back the last thing you did.
 

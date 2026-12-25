@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from beli_tool import __version__
 from beli_tool.ledger import Ledger
 from beli_tool.models import MatchedPlace, PlaceCandidate
-from beli_tool.pipeline import Queue, visit_id
+from beli_tool.pipeline import Queue, merge_visits, visit_id
 from beli_tool.places_client import PlacesError
 
 _PAGE = Path(__file__).parent / "templates"
@@ -91,6 +91,7 @@ def _serialize(m: MatchedPlace) -> dict:
         "lat": m.match.lat if m.match else None,
         "lon": m.match.lon if m.match else None,
         "visit_refs": m.visit_refs,
+        "photo_visits": m.photo_visits,
         "note": m.raw.note,
         "maps": _google_maps(m.match) if m.match else None,
         "candidates": [
@@ -126,7 +127,7 @@ def _lookup(queue: Queue, ledger: Ledger, place_id: str) -> tuple[str, date | No
 _DECK = 50
 
 
-def _visible(items: list[MatchedPlace], handled: set[str]) -> list[dict]:
+def _visible(items: list[MatchedPlace], handled: set[str]) -> list[MatchedPlace]:
     out = []
     for m in items:
         if m.match and m.match.place_id in handled:
@@ -134,8 +135,12 @@ def _visible(items: list[MatchedPlace], handled: set[str]) -> list[dict]:
         if m.status == "ambiguous" and any(c.place_id in handled for c in m.candidates):
             continue
         if any(visit_id(ref) in handled for ref in m.visit_refs):
-            continue
-        out.append(_serialize(m))
+            # "Not food" can settle one of several visits: ask about the others.
+            left = [v for v in m.visits if visit_id(v.raw.photo_ref) not in handled]
+            if not left:
+                continue
+            m = merge_visits(left)
+        out.append(m)
     return out
 
 
@@ -213,7 +218,7 @@ def create_app(
     @app.get("/api/map")
     def visit_map(ref: str, choices: bool = False, tall: bool = False, _=Depends(guard)):
         """Where a visit was, with its match, or with every option numbered."""
-        m = next((m for m in state["queue"].been if ref in m.visit_refs), None)
+        m = next((m for m in _visible(state["queue"].been, ledger.handled_ids("been")) if ref in m.visit_refs), None)
         if street_map is None or m is None:
             return Response(status_code=404)
         places = m.candidates if choices or not m.match else [m.match]
@@ -234,14 +239,19 @@ def create_app(
             "can_rescan": rebuild is not None,
             # Beli asks for the rating itself; ask here only if it gets logged.
             "log_ratings": obsidian_log is not None,
-            "want_to_try": _visible(q.want_to_try, ledger.handled_ids()),
-            "been": been[:_DECK],  # polled every few seconds, so keep it light
+            "want_to_try": [_serialize(m) for m in _visible(q.want_to_try, ledger.handled_ids())],
+            "been": [_serialize(m) for m in been[:_DECK]],  # polled every few seconds, so keep it light
             "to_check": len(been),
             "to_rank": ledger.to_rank(),
+            "done": len(ledger.done()),
             "review": [_serialize(m) for m in q.review],
             "left_out": q.left_out,
             "notice": q.notice,
         }
+
+    @app.get("/api/done")
+    def done(_=Depends(guard)) -> list[dict]:
+        return ledger.done()
 
     @app.post("/api/rescan")
     def rescan(_=Depends(guard)) -> dict:

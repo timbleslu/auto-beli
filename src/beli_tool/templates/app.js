@@ -1,10 +1,10 @@
 /* What's on screen, and keeping it in step with the Mac. The deck and the rank
    list each draw themselves; every change goes through act(). */
 import {$, copy, post} from './util.js';
-import {answer, deckBusy, drawDeck} from './deck.js';
+import {answer, deckBusy, drawDeck, notFood} from './deck.js';
 import {drawRank, rankBusy, withEdits} from './rank.js';
 
-export const state = {deck:[], more:0, rank:[], other:{}, logRatings:false, loaded:false};
+export const state = {deck:[], more:0, rank:[], done:0, other:{}, logRatings:false, loaded:false};
 let changes = 0;    // bumped by every change, so a refresh from before it is ignored
 let inFlight = 0;
 export const changed = () => { changes++; };
@@ -44,6 +44,7 @@ export async function refresh(force = false){
   });
   state.more = q.to_check - q.been.length;  // the Mac sends the next few at a time
   state.rank = withEdits(q.to_rank);
+  state.done = q.done;
   state.other = {review:q.review, wantToTry:q.want_to_try, leftOut:q.left_out};
   state.logRatings = q.log_ratings;
   $('rescan').hidden = !q.can_rescan;
@@ -105,6 +106,7 @@ document.addEventListener('keydown', e => {
   if(e.target.matches('textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
   if(e.key === 'ArrowRight') answer(true);
   else if(e.key === 'ArrowLeft') answer(false);
+  else if(e.key === 'f') notFood();
   else if(e.key === 'z') undo();
 });
 document.addEventListener('visibilitychange', () => refresh());

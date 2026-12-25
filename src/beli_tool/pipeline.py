@@ -172,20 +172,7 @@ def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
         key = m.match.place_id if m.match else frozenset(c.place_id for c in m.candidates)
         groups[key].append(m)
 
-    cards = []
-    for group in groups.values():
-        group.sort(key=lambda m: m.raw.visit_date or date.min, reverse=True)
-        best = max(group, key=lambda m: (not m.raw.rough, _strength(m)))
-        refs = [ref for m in group for ref in m.raw.photo_refs]
-        raw = best.raw.model_copy(
-            update={
-                "photo_refs": refs[:_GALLERY_CAP],
-                "photo_ref": refs[0] if refs else best.raw.photo_ref,
-                "photo_count": sum(m.raw.photo_count for m in group),
-            }
-        )
-        visit_refs = [m.raw.photo_ref for m in group if m.raw.photo_ref]
-        cards.append(best.model_copy(update={"raw": raw, "visit_refs": visit_refs}))
+    cards = [merge_visits(group) for group in groups.values()]
     # Saved places by strength of evidence, then newest first. Where a ranked
     # place is among the options it's probably that one, so nothing's left to do.
     # Visits known only from the Timeline come after all of those.
@@ -196,6 +183,29 @@ def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
         reverse=True,
     )
     return cards
+
+
+def merge_visits(group: list[MatchedPlace]) -> MatchedPlace:
+    """One card for visits that matched the same place."""
+    group = sorted(group, key=lambda m: m.raw.visit_date or date.min, reverse=True)
+    best = max(group, key=lambda m: (not m.raw.rough, _strength(m)))
+    in_order = [best] + [m for m in group if m is not best]
+    photos = [(ref, m.raw.photo_ref) for m in in_order for ref in m.raw.photo_refs]
+    raw = best.raw.model_copy(
+        update={
+            "photo_refs": [ref for ref, _ in photos[:_GALLERY_CAP]],
+            "photo_ref": photos[0][0] if photos else best.raw.photo_ref,
+            "photo_count": sum(m.raw.photo_count for m in group),
+        }
+    )
+    return best.model_copy(
+        update={
+            "raw": raw,
+            "visit_refs": [m.raw.photo_ref for m in in_order if m.raw.photo_ref],
+            "photo_visits": [visit for _, visit in photos[:_GALLERY_CAP]],
+            "visits": group,
+        }
+    )
 
 
 def _strength(m: MatchedPlace) -> float:

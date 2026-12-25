@@ -52,5 +52,9 @@ class MatchedPlace(BaseModel):
     match: PlaceCandidate | None = None
     # ambiguous: the contenders. confident: the runners-up, for "wrong place?".
     candidates: list[PlaceCandidate] = Field(default_factory=list)
-    # One photo per visit merged into this card; identifies the visits.
+    # One photo per visit merged into this card, identifying the visits. The first
+    # is the one the match and the map come from.
     visit_refs: list[str] = Field(default_factory=list)
+    # Which of those visits each of raw.photo_refs is from.
+    photo_visits: list[str] = Field(default_factory=list)
+    visits: list[MatchedPlace] = Field(default_factory=list, exclude=True)  # before merging

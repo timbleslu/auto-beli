@@ -145,6 +145,18 @@ class Ledger:
             ).fetchall()
         return [{**json.loads(card), "review": review} for card, review in rows]
 
+    def done(self) -> list[dict]:
+        """Places that have left the to-rank list, with their reviews, latest first."""
+        with self._lock:
+            rows = self.conn.execute(
+                """SELECT card, review, action FROM confirmed JOIN handled USING (place_id)
+                   WHERE action != 'confirmed' ORDER BY ts DESC, confirmed.rowid DESC"""
+            ).fetchall()
+        return [
+            {**json.loads(card), "review": review, "removed": action == "dismissed"}
+            for card, review, action in rows
+        ]
+
     def set_review(self, place_id: str, review: str) -> None:
         with self._lock:
             self.conn.execute(

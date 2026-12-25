@@ -27,16 +27,22 @@ export const deckBusy = () => Boolean(drag || flying);
 
 export function drawDeck(){
   const [it, next] = state.deck;
-  const look = JSON.stringify([it?.key, it?.name, it && choosing(it), next?.key, it ? 0 : state.other]);
+  const look = JSON.stringify([it?.key, it?.name, it?.visit_refs, it && choosing(it), next?.key, it ? 0 : state.other]);
   if(look === drawn) return;
   // A map of a new area takes a few seconds, so ask for the next few early.
   for(const ahead of state.deck.slice(2, 6)) new Image().src = mapOf(ahead);
   drawn = look;
   $('check').innerHTML = !it ? emptyDeck()
     : `<div class="stack">${next ? card(next) : ''}${card(it, !choosing(it))}</div>`
-      + (choosing(it) ? '' : `<div class="answer">
-          <button class="btn" data-answer="no">← No</button>
-          <button class="btn primary" data-answer="yes">Yes →</button></div>`);
+      + answers(it);
+}
+
+function answers(it){
+  const notFood = it.photo_refs.length ? '<button class="btn" data-answer="not-food">Not food</button>' : '';
+  return `<div class="answer">${choosing(it)
+    ? `${notFood}<button class="btn" data-choice="none">None of these</button>`
+    : `<button class="btn" data-answer="no">← No</button>${notFood}
+       <button class="btn primary" data-answer="yes">Yes →</button>`}</div>`;
 }
 
 function card(it, live = false){
@@ -47,12 +53,11 @@ function card(it, live = false){
     ${refs.length ? `<img alt="" draggable="false" src="${photoUrl(refs[0])}">` : map}
     ${refs.length > 1 ? `<div class="bars">${refs.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
     <span class="stamp yes">Yes</span><span class="stamp no">No</span></div>`;
-  if(choosing(it)) return `<article class="card">${photo}
+  if(choosing(it)) return `<article class="card choosing">${photo}
     <div class="text"><h2>Which one was it?</h2><p class="muted">${facts(it.visit_date)}</p></div>${refs.length ? map : ''}
     <div class="choices">${it.candidates.map((c, i) =>
       `<div class="choice"><button class="btn" data-choice="${i}">${i + 1}. ${esc(c.name)}${c.why ? `<small>${esc(c.why)}</small>` : ''}</button>
-        <a href="${esc(c.maps)}" target="_blank" rel="noreferrer">Photos</a></div>`).join('')}
-      <button class="btn quiet" data-choice="none">None of these</button></div></article>`;
+        <a href="${esc(c.maps)}" target="_blank" rel="noreferrer">Photos</a></div>`).join('')}</div></article>`;
   return `<article class="card ${live ? 'live' : ''}">${photo}
     <div class="text"><h2>${esc(it.name)}?</h2>${it.why ? `<p>${esc(it.why)}</p>` : ''}
     ${it.note ? `<p>${esc(it.note)}</p>` : ''}
@@ -87,6 +92,18 @@ export function answer(yes){
   }
   leave(-1, () => dismiss(it, `Not ${it.name}. Won't ask about these photos again.`));
 }
+export function notFood(){
+  const it = state.deck[0];
+  if(!it || deckBusy() || !it.photo_refs.length) return;
+  const text = "Not food. Won't ask about these photos again.";
+  if(it.visit_refs.length > 1){  // only the visit on screen; the Mac sends back the others
+    const shown = document.querySelector('.stack .card:last-child .photo').dataset.at;
+    const body = {visit_refs:[it.photo_visits[shown]], bucket:'been', name:'Not food'};
+    return act('/api/skip', body, {text, undo:{path:'/api/undo', body}});
+  }
+  if(choosing(it)) return dismiss(it, text, 'Not food');
+  leave(-1, () => dismiss(it, text, 'Not food'));
+}
 function confirm(it, place){
   const {place_id, name, address, link, lat, lon} = place;
   const ids = {place_id, visit_refs:it.visit_refs};
@@ -96,8 +113,8 @@ function confirm(it, place){
     {text:`${name} is ready to rank.`, undo:{path:'/api/undo', body:ids}});
   if(!state.deck.length) show('rank');
 }
-function dismiss(it, text){
-  const body = {visit_refs:it.visit_refs, bucket:'been'};
+function dismiss(it, text, name = ''){
+  const body = {visit_refs:it.visit_refs, bucket:'been', name};
   done(it);
   act('/api/skip', body, {text, undo:{path:'/api/undo', body}});
   if(!state.deck.length && state.rank.length) show('rank');
@@ -168,7 +185,8 @@ function nextPhoto(e){  // tap the right or left half of the photo
 deck.addEventListener('click', e => {
   const b = e.target.closest('button');
   if(!b) return;
-  if(b.dataset.answer) answer(b.dataset.answer === 'yes');
+  if(b.dataset.answer === 'not-food') notFood();
+  else if(b.dataset.answer) answer(b.dataset.answer === 'yes');
   else if(b.dataset.choice) choose(b.dataset.choice);
   else if(b.dataset.try){
     const it = state.other.wantToTry[b.dataset.try];

@@ -15,13 +15,27 @@ export const withEdits = rows =>
   rows.map(p => edits.has(p.place_id) ? {...p, review:edits.get(p.place_id)} : p);
 
 export function drawRank(){
-  const look = JSON.stringify([state.rank, state.logRatings, state.loaded]);
+  const look = JSON.stringify([state.rank, state.done, state.logRatings, state.loaded]);
   if(look === drawn || document.activeElement?.matches('#rank textarea')) return;
   drawn = look;
   list.innerHTML = `<div class="phone"><img alt="QR code for this page" src="/api/qr" onerror="this.parentNode.remove()">
       <p>Scan to open this on your phone. Reviews you type here show up there, ready to paste into Beli.</p></div>`
-    + (state.rank.map(place).join('') || '<p class="empty">Places you say yes to land here.</p>');
+    + (state.rank.map(place).join('') || '<p class="empty">Places you say yes to land here.</p>')
+    + (state.done ? `<details class="done"><summary>Done (${state.done})</summary><div></div></details>` : '');
 }
+
+/* ---- done: places that have left the list, with what was written ---- */
+let done = [];
+list.addEventListener('toggle', async e => {
+  if(!e.target.open) return;
+  const r = await fetch('/api/done').catch(() => null);
+  done = r?.ok ? await r.json() : [];
+  e.target.lastElementChild.innerHTML = done.map((p, i) => `<article class="place">
+    ${p.photo_refs.length ? `<img alt="" src="${photoUrl(p.photo_refs[0])}" onerror="this.style.visibility='hidden'">` : '<span></span>'}
+    <div><h2>${esc(p.name)}</h2><p class="muted">${p.removed ? 'Removed · ' : ''}${facts(p.visit_date, p.address)}</p>
+      ${p.review ? `<p class="written">${esc(p.review)}</p>` : ''}</div>
+    <div class="answer"><button class="btn" data-back="${i}">Put back</button></div></article>`).join('');
+}, true);
 
 function place(p, i){
   const ratings = state.logRatings ? `<div class="ratings">${[['😍', 'loved'], ['😐', 'fine'], ['😞', 'disliked']]
@@ -29,7 +43,7 @@ function place(p, i){
   return `<article class="place" data-i="${i}">
     ${p.photo_refs.length ? `<img alt="" src="${photoUrl(p.photo_refs[0])}" onerror="this.style.visibility='hidden'">` : '<span></span>'}
     <div><h2>${esc(p.name)}</h2><p class="muted">${facts(p.visit_date, p.address)}</p></div>
-    <textarea aria-label="Review of ${esc(p.name)}" placeholder="Review (optional)">${esc(p.review)}</textarea>
+    <textarea aria-label="Review of ${esc(p.name)}" placeholder="Review of the restaurant, for Beli's Notes (optional)">${esc(p.review)}</textarea>
     ${ratings}
     <div class="answer">${onPhone ? `<a class="btn primary" data-do="rank" href="${esc(p.link || BELI)}">Rank in Beli</a>` : ''}
       <button class="btn quiet" data-do="remove">Remove</button></div></article>`;
@@ -65,6 +79,11 @@ addEventListener('pagehide', saveAll);
 
 /* ---- handing over to Beli ---- */
 list.addEventListener('click', e => {
+  const back = done[e.target.closest('[data-back]')?.dataset.back];
+  if(back){
+    const {review, removed, ...card} = back;  // the Mac still has the review
+    return act('/api/confirm', card, {text:`${back.name} is back on your list.`});
+  }
   const el = e.target.closest('.place');
   const p = el && state.rank[el.dataset.i];
   const rating = e.target.closest('[data-rating]');

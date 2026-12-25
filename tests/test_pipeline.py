@@ -237,3 +237,14 @@ def test_rough_visits_come_after_everything_with_photos_and_never_replace_them()
     (card,) = q.been
     assert not card.raw.rough and card.raw.photo_refs == ["p2"]
     assert set(card.visit_refs) == {"p2", "stay:1"}
+
+
+def test_a_merged_card_opens_on_the_visit_its_date_is_from():
+    saved_on = date(2026, 4, 10)
+    first = _visit("dinner", date(2026, 4, 12), food=True, lat=40.7003)
+    later = _visit("again", date(2026, 8, 1), food=True, lat=40.7003)
+    q = build_queue([], [later, first], FakeClient(), Ledger(":memory:"),
+                    beli=[_dated_save("g1", "Dhamaka", saved_on, lat=40.7003)])
+    (card,) = q.been
+    assert card.raw.visit_date == first.visit_date
+    assert card.raw.photo_refs == card.visit_refs == card.photo_visits == ["dinner", "again"]
