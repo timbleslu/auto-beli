@@ -30,7 +30,7 @@ export async function refresh(force = false){
   const seen = changes;
   let q;
   try {
-    const r = await fetch('/api/queue');
+    const r = await fetch(`/api/queue?${new URLSearchParams(state.keep ? {keep:state.keep} : {})}`);
     if(!r.ok) throw new Error(r.status);
     q = await r.json();
   } catch {
@@ -45,9 +45,6 @@ export async function refresh(force = false){
     return {...it, key, asking: Boolean(asking) &&
       (asking.photo_refs.length ? it.photo_refs.includes(asking.photo_refs[0]) : key === asking.key)};
   });
-  // Whatever comes in, the card being looked at stays on top.
-  const top = state.deck.findIndex(it => it.photo_refs.includes(state.keep));
-  if(top > 0) state.deck.unshift(...state.deck.splice(top, 1));
   state.more = q.to_check - q.been.length;  // the Mac sends the next few at a time
   state.rank = withEdits(q.to_rank);
   state.done = q.done;

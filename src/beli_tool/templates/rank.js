@@ -86,7 +86,7 @@ addEventListener('pagehide', saveAll);
 
 /* ---- handing over to Beli ---- */
 list.addEventListener('click', e => {
-  if(unplaced.contains(e.target)) return;
+  if(e.composedPath().includes(unplaced)) return;  // its row can be gone by now
   const back = done[e.target.closest('[data-back]')?.dataset.back];
   if(back){
     const {review, removed, ...card} = back;  // the Mac still has the review

@@ -94,7 +94,8 @@ Pushing a `v*` tag builds and publishes it via GitHub Actions (`.github/workflow
    (same Wi-Fi); the two stay in step.
 3. **Check**: one card per restaurant, with all your photos of it. Swipe right
    (or →) if that's the place, left (or ←) if not. Left asks which nearby place it
-   was, and **Look harder** goes on to what you'd saved on Beli around then.
+   was, and **Look harder** goes on to what you'd saved on Beli around then, up to
+   2 miles away, then 5, then 15.
    **Not food** drops the photos for good; no other answer does. To take only some
    photos off a card, check them first, then say **Not food** or **Somewhere else**.
 4. **Rank**: type a review of a confirmed place, easiest on the laptop. It's kept

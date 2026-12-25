@@ -4,6 +4,8 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date
 from difflib import SequenceMatcher
+from math import inf
+from typing import NamedTuple
 
 from beli_tool.clustering import haversine_m
 from beli_tool.models import MatchedPlace, PlaceCandidate, RawPlace
@@ -27,9 +29,21 @@ _SAME_SPOT_M = 75.0  # how far apart two maps can put one place
 
 # What each "None of these" brings up: 1 is what was saved around then, wherever
 # it is; 2 is a wider area, and what was saved longer before and after.
-SEARCHES = {  # -> (metres around the photos, days around the visit, saves, choices)
-    1: (0, 14, 8, 8),
-    2: (500, 90, 10, 20),
+MILE_M = 1609.34
+
+
+class Search(NamedTuple):
+    miles: int  # your own places this near the photos...
+    days: float  # ...if saved this close to the visit
+    any_m: int  # every restaurant this near, and your own whenever you saved them
+    saves: int  # how many of your own to show
+    choices: int  # and how many in all
+
+
+SEARCHES = {
+    1: Search(miles=2, days=14, any_m=0, saves=8, choices=8),
+    2: Search(miles=5, days=90, any_m=500, saves=10, choices=20),
+    3: Search(miles=15, days=inf, any_m=1000, saves=10, choices=20),
 }
 
 
@@ -79,8 +93,8 @@ def has_words(typed: str, name: str) -> bool:
 
 
 def _miles(metres: float) -> str:
-    miles = metres / 1609.34
-    return "under 0.1 mi away" if miles < 0.1 else f"{miles:,.{0 if miles >= 10 else 1}f} mi away"
+    miles = metres / MILE_M
+    return "under 0.1 mi" if miles < 0.1 else f"{miles:,.{0 if miles >= 10 else 1}f} mi"
 
 
 def _same_name(a: str, b: str) -> bool:
@@ -204,15 +218,18 @@ class SavedPlaces:
                     out.append((d, s))
         return sorted(out, key=lambda pair: pair[0])
 
-    def around(self, raw: RawPlace, reach_m: float, days: int) -> list[tuple[float | None, Save]]:
-        """Saves this near the photos, or dated this near the visit."""
+    def around(self, raw: RawPlace, search: Search) -> list[tuple[float, Save]]:
+        """The user's own places that this search covers. Never one that's further
+        away, or that has no position to tell by."""
         out = []
         for s in self._saves:
-            if not s.place:
+            if not (s.place and s.position):
                 continue
-            d = haversine_m(raw.lat, raw.lon, *s.position) if s.position else None
+            d = haversine_m(raw.lat, raw.lon, *s.position)
+            if d > search.miles * MILE_M:
+                continue
             apart = s.apart(raw.visit_date)
-            if (d is not None and d <= reach_m) or (apart is not None and apart <= days):
+            if d <= search.any_m or (inf if apart is None else apart) <= search.days:
                 out.append((d, s))
         return out
 
@@ -307,11 +324,11 @@ def match_photo_cluster(
 
 
 def match_wider(raws: list[RawPlace], client, saved: SavedPlaces) -> list[MatchedPlace]:
-    """The visits on a card the user said "None of these" to, with what the next
+    """The visits on a card the user said "Look harder" to, with what the next
     search finds. One that finds nothing new goes straight on to the next; empty
     if there's no next one."""
     for search in range(raws[0].search, max(SEARCHES) + 1):
-        reach_m = SEARCHES[search][0]
+        reach_m = SEARCHES[search].any_m
         if reach_m and getattr(client, "local", False):
             client.prefetch_nearby([(r.lat, r.lon) for r in raws], reach_m)
         wider = [r.model_copy(update={"search": search}) for r in raws]
@@ -325,8 +342,8 @@ def match_wider(raws: list[RawPlace], client, saved: SavedPlaces) -> list[Matche
 
 
 def _look_wider(raw: RawPlace, client, saved: SavedPlaces) -> list[PlaceCandidate]:
-    reach_m, days, most_saves, most = SEARCHES[raw.search]
-    around = saved.around(raw, reach_m, days)
+    search = SEARCHES[raw.search]
+    around = saved.around(raw, search)
     mine = []
     for d, s in around:
         if s.place.place_id in raw.not_places:
@@ -334,24 +351,24 @@ def _look_wider(raw: RawPlace, client, saved: SavedPlaces) -> list[PlaceCandidat
         apart = s.apart(raw.visit_date)
         # Above 1, so ahead of places that aren't saved.
         score = 1 + (0.5 ** (apart / _HALF_LIFE_DAYS) if apart is not None else 0) + _nearness(d)
-        lat, lon = s.position or (None, None)
+        lat, lon = s.position
         mine.append(s.place.model_copy(update={
             "lat": lat, "lon": lon, "distance_m": d, "score": score, "why": s.why_far(raw.visit_date, d),
         }))
-    found = sorted(mine, key=lambda c: -c.score)[:most_saves]
-    if not reach_m:
+    found = sorted(mine, key=lambda c: -c.score)[:search.saves]
+    if not search.any_m:
         return found
 
-    near = [(d, s) for d, s in around if d is not None and d <= reach_m]
+    near = [(d, s) for d, s in around if d <= search.any_m]
     others = []
-    for c in _food(client.nearby_food(raw.lat, raw.lon, reach_m)):
+    for c in _food(client.nearby_food(raw.lat, raw.lon, search.any_m)):
         # One of the saves is in the list above already, or has been ruled out.
         if c.lat is None or c.place_id in raw.not_places or saved.find(c, near):
             continue
         c.distance_m = haversine_m(raw.lat, raw.lon, c.lat, c.lon)
         c.score = _nearness(c.distance_m)
         others.append(c)
-    return found + sorted(others, key=lambda c: -c.score)[: most - len(found)]
+    return found + sorted(others, key=lambda c: -c.score)[: search.choices - len(found)]
 
 
 def _nearness(metres: float | None) -> float:

@@ -35,7 +35,7 @@ class Ledger:
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         with self._lock:
             if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'handled'").fetchone():
-                self.conn.execute("PRAGMA user_version = 1")  # new, so no old_nones()
+                self.conn.execute("PRAGMA user_version = 2")  # new, so nothing to catch up on
             self.conn.execute(
                 """CREATE TABLE IF NOT EXISTS handled (
                     place_id TEXT PRIMARY KEY,
@@ -68,6 +68,12 @@ class Ledger:
                     n INTEGER PRIMARY KEY, photo TEXT, label TEXT, not_places TEXT, search INTEGER
                 )"""
             )
+            version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+            if version < 2:
+                # There were two searches, so 3 was Couldn't place. It's 4 now that there are three.
+                self.conn.execute("UPDATE splits SET search = 4 WHERE search = 3")
+            if version == 1:  # from 0, bring_back() does it
+                self.conn.execute("PRAGMA user_version = 2")
             self.conn.commit()
 
     def old_nones(self) -> set[str]:
@@ -87,7 +93,7 @@ class Ledger:
     def bring_back(self, visits: list[str]) -> None:
         with self._lock:
             self.conn.executemany("DELETE FROM handled WHERE place_id = ?", [(v,) for v in visits])
-            self.conn.execute("PRAGMA user_version = 1")
+            self.conn.execute("PRAGMA user_version = 2")
             self.conn.commit()
 
     def split(self, photos: list[str], not_places: list[str] = (), search: int = 0) -> None:
@@ -193,6 +199,17 @@ class Ledger:
 
     def mark_dismissed(self, place_id, name="", bucket="") -> None:
         self._upsert(place_id, name, bucket, None, "dismissed")
+
+    def drop(self, photos: list[str]) -> None:
+        """Not food: a card of their own, so that the rest of their visit stays, never shown."""
+        self.split(photos)
+        with self._lock:
+            self.conn.executemany(
+                """INSERT OR REPLACE INTO handled (place_id, name, bucket, action)
+                   VALUES (?, 'Not food', 'been', 'dismissed')""",
+                [(f"visit:{p}",) for p in photos],
+            )
+            self.conn.commit()
 
     def confirm(self, card: dict) -> None:
         """The user said yes, that's the place. Any review written before is kept,

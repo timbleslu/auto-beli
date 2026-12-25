@@ -241,7 +241,7 @@ def main(argv: list[str] | None = None) -> None:
     source = OsxPhotosSource(
         on_progress=lambda n: print(f"\r  scanned {n} photos…", end="", flush=True),
     )
-    print("Opening your Photos library… this can take a minute.", flush=True)
+    print(f"beli-tool {__version__}\nOpening your Photos library… this can take a minute.", flush=True)
     probe_error = source.probe()
     if probe_error is not None:  # macOS never prompts for this one
         log.error("photos library unreadable (likely Full Disk Access): %s", probe_error)

@@ -78,14 +78,22 @@ def build_queue(
     local = getattr(client, "local", False)
     visits, not_picked = select_visits(fresh, saved, None if local else max_visits)
     total = len(maps_places) + len(visits)
+    # Kept, so that deal() only has to redo what a change touched: it runs on
+    # every one, and the user is waiting.
     matched: dict[tuple, MatchedPlace] = {}
     searched: dict[tuple, list[MatchedPlace]] = {}
+    merged: dict[tuple, tuple] = {}
+    visit_of = {ref: i for i, whole in enumerate(visits) for ref in whole.photo_refs}
 
     def deal() -> None:
         nonlocal done
         splits = ledger.splits()
         pieces, wider = {}, defaultdict(list)
-        for whole in visits:
+        changed = {visit_of[photo] for photo in splits if photo in visit_of}
+        for i, whole in enumerate(visits):
+            if i not in changed and not whole.split:
+                pieces[i,] = whole
+                continue
             for r in split_visit(whole, splits):
                 if r.search:
                     wider[r.split].append(r)
@@ -114,7 +122,7 @@ def build_queue(
                 been.append(m)
         unplaced = []
         for label, raws in wider.items():
-            key = (label, *(r.photo_ref for r in raws))
+            key = (label, raws[0].search, *(ref for r in raws for ref in r.photo_refs))
             if key not in searched:
                 searched[key] = match_wider(raws, client, saved)
             been += searched[key]
@@ -125,7 +133,7 @@ def build_queue(
                 f"{client.problem}, so only your saved places are matched. "
                 "Check your internet connection, then tap Rescan."
             )
-        q.been = _one_card_per_place(been)
+        q.been = _one_card_per_place(been, merged)
         q.unplaced = unplaced
         q.left_out = {why: n for why, n in left_out.items() if n}
 
@@ -244,21 +252,31 @@ def split_visit(raw: RawPlace, splits: dict) -> list[RawPlace]:
     ]
 
 
-def _one_card_per_place(items: list[MatchedPlace]) -> list[MatchedPlace]:
-    """Merge repeat visits, then put the best-evidenced suggestions on top."""
-    cards = [merge_visits(group) for group in _by_place(items)]
+def _one_card_per_place(items: list[MatchedPlace], merged: dict[tuple, tuple]) -> list[MatchedPlace]:
+    """Merge repeat visits, then put the best-evidenced suggestions on top.
+
+    ``merged`` keeps each card by the visits on it, for the next time.
+    """
+    cards = []
+    for group in _by_place(items):
+        key = tuple(map(id, group))
+        if key not in merged:
+            card = merge_visits(group)
+            merged[key] = (_priority(card), card, group)  # the group, so that its ids stay taken
+        cards.append(merged[key])
+    cards.sort(key=lambda entry: entry[0], reverse=True)
+    return [card for _, card, _ in cards]
+
+
+def _priority(m: MatchedPlace) -> tuple:
     # What was just split off or searched again, then saved places by strength of
     # evidence, then newest first. Where a ranked place is among the options it's probably that
     # one, so nothing's left to do. Visits known only from the Timeline come
-    # after all of those, and the widest searches last.
-    cards.sort(
-        key=lambda m: (
-            m.raw.search < max(SEARCHES), bool(m.raw.split), not m.raw.rough, _strength(m),
-            not any(c.ranked for c in m.candidates), m.raw.visit_date or date.min,
-        ),
-        reverse=True,
+    # after all of those, and the ones set aside for a wider search last.
+    return (
+        m.raw.search < 2, bool(m.raw.split), not m.raw.rough, _strength(m),
+        not any(c.ranked for c in m.candidates), m.raw.visit_date or date.min,
     )
-    return cards
 
 
 def _by_place(items: list[MatchedPlace]) -> list[list[MatchedPlace]]:
@@ -315,7 +333,7 @@ def merge_visits(group: list[MatchedPlace]) -> MatchedPlace:
     search = group[0].raw.search
     if search:  # a list to pick from, however far ahead the first one is
         options = sorted(found.values(), key=lambda c: -c.score)
-        verdict = {"status": "ambiguous", "match": None, "candidates": options[: SEARCHES[search][-1]]}
+        verdict = {"status": "ambiguous", "match": None, "candidates": options[: SEARCHES[search].choices]}
     else:
         verdict = decide(list(found.values()), scores)
 

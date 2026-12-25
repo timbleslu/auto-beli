@@ -68,13 +68,17 @@ were split off can't be matched to the place they were split from.
 
 None of the places shown fit. Each time this rules out everything shown and looks further:
 
-| Search | Around the photos | Saved around the visit | Shown |
-|:--|:--|:--|:--|
-| 1, right away | anywhere | 14 days | 8 |
-| 2, after all other cards | 500 m | 90 days | 10 saves, 20 in all |
-| none left, "Still no" | | | moved to Couldn't place |
+| Search | Your places, up to | Saved around the visit | Any restaurant within | Shown |
+|:--|:--|:--|:--|:--|
+| 1 | 2 miles | 14 days | | 8 |
+| 2 | 5 miles | 90 days | 500 m | 10 of yours, 20 in all |
+| 3 | 15 miles | any time | 1 km | 10 of yours, 20 in all |
+| none left, "Still no" | | | | moved to Couldn't place |
 
-A search with nothing new to show is skipped. A place that's already ranked is
+Before 0.15.0 the first search had no distance limit, which offered places a hundred
+miles from the photos. A search with nothing new to show is skipped. The first "Look
+harder" answers on the spot; after that the card goes last and comes back with the next
+search. A place that's already ranked is
 offered too, as picking it settles the photos. In Couldn't place the user can search
 by name (saves, then downloaded restaurants within 25 km, or the name as typed), have
 the photos asked about again, or drop them.
