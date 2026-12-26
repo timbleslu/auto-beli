@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class RawPlace(BaseModel):
-    source: Literal["maps", "photos", "beli", "timeline"]
+    source: Literal["maps", "photos", "beli"]
     name: str | None = None
     address: str | None = None
     lat: float | None = None
@@ -16,12 +16,11 @@ class RawPlace(BaseModel):
     photo_ref: str | None = None
     photo_refs: list[str] = Field(default_factory=list)
     photo_count: int = 0
-    # Did Photos label any picture as food? None = no labels to go on.
-    food: bool | None = None
+    home: bool = False  # at a spot photographed all the time, like home or work
+    accuracy: float = 0.0  # how many metres off the position could be; 0 = not known
     # The photos themselves (clustering.PhotoPoint), so that a visit can be split.
     points: list = Field(default_factory=list, exclude=True)
     split: str | None = None  # set when the user put these photos on their own card
-    sorted: bool = False  # the user has been through these photos and taken some out
     not_places: frozenset[str] = frozenset()  # places the user said these aren't from
     # How far to look: 0 nearby, then what "Look harder" asks for (see matcher.SEARCHES).
     search: int = 0
@@ -57,10 +56,5 @@ class MatchedPlace(BaseModel):
     status: Literal["confident", "ambiguous", "no_match"]
     raw: RawPlace
     match: PlaceCandidate | None = None
-    # ambiguous: the contenders. confident: the runners-up, for "wrong place?".
+    # ambiguous: what to pick from. confident: the others, for "wrong place?".
     candidates: list[PlaceCandidate] = Field(default_factory=list)
-    # One photo per visit merged into this card, identifying the visits. The first
-    # is the one the match and the map come from.
-    visit_refs: list[str] = Field(default_factory=list)
-    visits: list[MatchedPlace] = Field(default_factory=list)  # the same visits, before merging
-    mixed: bool = False  # the photos could be from more than one place

@@ -235,13 +235,12 @@ def test_undo_brings_a_card_back():
 
 def test_none_of_these_dismisses_the_visit_not_the_places():
     amb = MatchedPlace(
-        bucket="been", status="ambiguous", raw=RawPlace(source="photos", lat=40.72, lon=-73.98),
-        visit_refs=["v1", "v2"],
+        bucket="been", status="ambiguous", raw=RawPlace(source="photos", lat=40.72, lon=-73.98, photo_ref="v1"),
         candidates=[PlaceCandidate(place_id="c1", name="A", address="", category="restaurant")],
     )
     led = Ledger(":memory:")
     client = TestClient(create_app(Queue(been=[amb]), led))
-    client.post("/api/skip", json={"visit_refs": ["v1", "v2"], "bucket": "been"})
+    client.post("/api/skip", json={"visit_refs": ["v1"], "bucket": "been"})
     assert client.get("/api/queue").json()["been"] == []
     assert not led.is_handled("c1")
 
@@ -258,7 +257,6 @@ def test_correcting_a_card_settles_its_visits():
     # "Wrong place?" -> picked the deli next door. The visit is dealt with, so a
     # rescan must not suggest Lilia for it again, but Lilia itself stays open.
     q = _queue()
-    q.been[0].visit_refs = ["uuid-b1"]
     q.been[0].candidates = [PlaceCandidate(place_id="deli", name="Deli", address="", category="cafe")]
     led = Ledger(":memory:")
     client = TestClient(create_app(q, led))
@@ -303,7 +301,6 @@ def test_review_is_kept_through_ranking_and_undo():
 
 def test_undoing_a_yes_puts_the_card_back():
     q = _queue()
-    q.been[0].visit_refs = ["uuid-b1"]
     client = TestClient(create_app(q, Ledger(":memory:")))
     client.post("/api/confirm", json=_LILIA)
     client.post("/api/undo", json={"place_id": "b1", "visit_refs": ["uuid-b1"]})
@@ -336,7 +333,7 @@ def test_page_files_and_qr_code_need_the_token():
 def test_a_long_deck_is_sent_a_few_cards_at_a_time():
     cards = [_queue().been[0].model_copy(deep=True) for _ in range(120)]
     for i, m in enumerate(cards):
-        m.match.place_id, m.visit_refs = f"p{i}", [f"v{i}"]
+        m.match.place_id, m.raw.photo_ref = f"p{i}", f"v{i}"
     client = TestClient(create_app(Queue(been=cards), Ledger(":memory:")))
     data = client.get("/api/queue").json()
     assert (len(data["been"]), data["to_check"]) == (50, 120)
@@ -355,7 +352,6 @@ def test_map_shows_the_match_or_every_option_numbered():
     q.been[0].candidates = [
         PlaceCandidate(place_id=i, name=i, address="", category="x", lat=40.7, lon=-73.9) for i in "xy"
     ]
-    q.been[0].visit_refs = ["uuid-b1"]
     client = TestClient(create_app(q, Ledger(":memory:"), street_map=Map()))
     r = client.get("/api/map?ref=uuid-b1")
     assert r.headers["content-type"].startswith("image/svg+xml") and r.text == "<svg>(40.7, -73.9) ['Lilia'] 150</svg>"
@@ -374,34 +370,6 @@ def test_places_link_to_their_photos_on_google_maps():
     base = "https://www.google.com/maps/search/?api=1&query=Joe+%26+Co%2C+7+Carmine+St"
     assert link(place_id="ChIJabc") == base + "&query_place_id=ChIJabc"
     assert link(place_id="overture:1") == base  # not an id Google knows
-
-
-def test_not_food_settles_one_visit_and_keeps_asking_about_the_others():
-    from beli_tool.pipeline import merge_visits
-
-    def visit(ref, day):
-        raw = RawPlace(source="photos", lat=40.7, lon=-73.9, visit_date=date(2026, 4, day),
-                       photo_count=2, photo_ref=ref, photo_refs=[ref, ref + "-2"])
-        return _queue().been[0].model_copy(update={"raw": raw})
-
-    client = TestClient(create_app(Queue(been=[merge_visits([visit("a", 1), visit("b", 9)])]), Ledger(":memory:")))
-
-    def cards():
-        return client.get("/api/queue").json()["been"]
-
-    (card,) = cards()
-    assert card["photo_refs"] == ["b", "b-2", "a", "a-2"]
-    assert [(v["ref"], v["date"], v["photos"]) for v in card["visits"]] == [
-        ("b", "2026-04-09", ["b", "b-2"]), ("a", "2026-04-01", ["a", "a-2"])]
-
-    body = {"visit_refs": ["b"], "bucket": "been", "name": "Not food"}
-    client.post("/api/skip", json=body)
-    (card,) = cards()
-    assert (card["photo_refs"], card["visit_refs"], card["visit_date"]) == (["a", "a-2"], ["a"], "2026-04-01")
-    client.post("/api/skip", json={**body, "visit_refs": ["a"]})
-    assert cards() == []
-    client.post("/api/undo", json=body)
-    assert cards()[0]["visit_refs"] == ["b"]
 
 
 def test_what_you_wrote_can_be_found_after_a_place_leaves_the_list(tmp_path):

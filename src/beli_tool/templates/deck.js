@@ -1,17 +1,16 @@
-/* Check: one visit at a time. Right (or →) = yes, that's the place. Left (or ←)
+/* Check: one meal at a time. Right (or →) = yes, that's the place. Left (or ←)
    = no; if other places were nearby, it asks which one it was. */
 import {act, draw, show, state, toast} from './app.js';
+import {find, foundButtons, foundPlace} from './find.js';
 import {dropFrom, splitOff} from './split.js';
 import {$, esc, facts, mapUrl, photoUrl, countPhotos} from './util.js';
 import {view, viewing} from './viewer.js';
 
 const LEFT_OUT = {
-  no_food: 'with no food in the photos',
   home: 'at a spot you photograph all the time',
   older: 'over the per-run limit',
   ranked: "at places you've already ranked",
   no_place: 'with nowhere to eat nearby',
-  rough: "with no location, and not near a place you'd just saved",
 };
 const SWIPE = 90;     // px that count as an answer
 const FLICK = 0.5;    // px per ms that do too
@@ -23,8 +22,6 @@ const picked = new Set();  // the photos checked on the card
 let dragged = 0;     // when the last drag ended, as its click still comes
 
 const choosing = it => it.asking || it.status === 'ambiguous';
-// The places you'd saved around then can be miles away, so they're not on a map.
-const hasMap = it => it.search !== 1;
 const mapKind = it => `${choosing(it)}${!it.photo_refs.length}`;
 const heights = {};  // kind of card -> how tall its map is, for a width of 360
 // `pins` is only there so that a new list of places gets a new map, not the browser's old one.
@@ -32,7 +29,8 @@ const pins = it => (choosing(it) ? it.candidates.map(c => c.place_id).join() : i
 const mapOf = it => mapUrl(it.map_ref ?? it.visit_refs[0], {...(choosing(it) && {choices:1}), height:heights[mapKind(it)], pins:pins(it)});
 const top = () => document.querySelector('.card.live');
 
-export const deckBusy = () => Boolean(drag || flying || sending || picked.size || viewing());
+const typing = () => Boolean(document.querySelector('.stack .find')?.value);
+export const deckBusy = () => Boolean(drag || flying || sending || picked.size || viewing() || typing());
 
 /* A card that's still the same stays as it is, down to the photos that were loaded
    and how far they were scrolled. */
@@ -88,9 +86,8 @@ function carryOver(old, el){  // the same card with some photos gone, usually
 
 // Drawn to fit the space the layout left for it, which depends on the screen.
 function drawMaps(cards){
-  const shown = cards.filter(hasMap);
   document.querySelectorAll('.stack .map').forEach((box, i) => {
-    const it = shown[i];
+    const it = cards[i];
     heights[mapKind(it)] = Math.min(1000, Math.max(80, Math.round(36 * box.clientHeight / box.clientWidth) * 10));
     const img = box.querySelector('img');
     if(img.getAttribute('src') !== mapOf(it)) img.src = mapOf(it);
@@ -98,7 +95,7 @@ function drawMaps(cards){
   // One of a new area takes a few seconds, so ask for the next few early.
   // One at a time: a browser has few connections, and answers need one too.
   clearTimeout(waiting);
-  waiting = setTimeout(fetchMaps, 300, state.deck.slice(2, 6).filter(it => hasMap(it) && heights[mapKind(it)]).map(mapOf));
+  waiting = setTimeout(fetchMaps, 300, state.deck.slice(2, 6).filter(it => heights[mapKind(it)]).map(mapOf));
 }
 let waiting = 0;
 function fetchMaps([url, ...rest]){
@@ -136,19 +133,18 @@ function card(it){
     ${refs.length ? `<img alt="Your photo" draggable="false" src="${photoUrl(refs[0], 'medium')}">` : map}
     ${refs.length > 1 ? strip(it) : ''}
     <span class="stamp yes">Yes</span><span class="stamp no">No</span></div>`;
-  const more = it.visits.length - 1;
-  const day = `<p class="muted">${facts(it.visit_date)}${more > 0 ? ` and ${more} more visit${more > 1 ? 's' : ''}` : ''}</p>`;
-  const hint = it.mixed && refs.length > 1 ? '<p>From two places? Check the photos that belong somewhere else.</p>' : '';
+  const day = `<p class="muted">${facts(it.visit_date)}</p>`;
   if(choosing(it)) return `<article class="card choosing">${photo}<div class="side">
-    <div class="text"><h2>${it.search === 1 ? 'Saved around then?' : 'Which one was it?'}</h2>
-      ${it.search ? `<p>Up to ${it.miles} miles away.</p>` : ''}${day}${hint}</div>${refs.length && hasMap(it) ? map : ''}
+    <div class="text"><h2>Which one was it?</h2>
+      ${it.search ? `<p>Up to ${it.miles} miles away.</p>` : ''}${day}</div>${refs.length ? map : ''}
+    <input class="find" type="search" placeholder="Not listed? Type its name" aria-label="Type the restaurant's name" autocomplete="off">
     <div class="choices">${it.candidates.map((c, i) =>
       `<div class="choice"><button class="btn" data-choice="${i}">${i + 1}. ${esc(c.name)}${c.why ? `<small>${esc(c.why)}</small>` : ''}</button>
         <a href="${esc(c.maps)}" target="_blank" rel="noreferrer">Photos</a></div>`).join('')}</div></div></article>`;
   return `<article class="card">${photo}<div class="side">
     <div class="text"><h2>${esc(it.name)}?</h2>${it.why ? `<p>${esc(it.why)}</p>` : ''}
     ${it.note ? `<p>${esc(it.note)}</p>` : ''}
-    ${day}${hint}
+    ${day}
     <a href="${esc(it.maps)}" target="_blank" rel="noreferrer" draggable="false">See photos of it on Google Maps</a></div>${refs.length ? map : ''}</div></article>`;
 }
 
@@ -188,12 +184,12 @@ export function notFood(){  // the checked photos, or all of them
   const drop = () => dropFrom(it, gone);
   if(choosing(it) || gone.length < it.photo_refs.length) drop(); else leave(-1, drop);
 }
-function confirm(it, place){
+function confirm(it, place, found = null){  // found: what the search by name said about it
   const {place_id, name, address, link, lat, lon} = place;
   const ids = {place_id, visit_refs:it.visit_refs};
   done(it);
   act('/api/confirm', {...ids, name, address:address || '', link, lat, lon,
-    visit_date:it.visit_date, photo_refs:it.photo_refs},
+    visit_date:it.visit_date, photo_refs:it.photo_refs, found},
     {text:`${name} is ready to rank.`, undo:{path:'/api/undo', body:ids}});
   if(!state.deck.length) show('rank');
 }
@@ -207,13 +203,12 @@ function done(it){
   state.deck = state.deck.filter(other => other !== it);
   draw();
 }
-/* Look harder: the first time, the card stays and shows the places saved around then,
-   or whatever the nearest search with something new finds. After that it's set aside
+/* Look harder: the first time, the card stays and shows the nearest places that
+   weren't on it. After that it's set aside
    for a wider one once the other cards are done, and then it's up to the user. */
 const next = (first, {search, miles}) =>
   !search ? "Moved to Couldn't place, under Rank."
   : !first ? `Set aside. It comes back last, looking up to ${miles} miles away.`
-  : search === 1 ? `Here's what you'd saved around then, up to ${miles} miles away.`
   : `Now looking up to ${miles} miles away.`;
 async function none(it){
   if(sending) return;
@@ -236,9 +231,11 @@ export function pressNumber(n){  // the numbers on the list and the map; 0 is no
 function choose(which){
   const it = state.deck[0];
   if(which === 'none') return it.photo_refs.length ? none(it) : dismiss(it, "Won't ask about that day again.");
-  const place = it.candidates[which];
+  pick(it, it.candidates[which]);
+}
+function pick(it, place, found){
   if(place.ranked) return dismiss(it, `${place.name} is already ranked.`, place.name);
-  confirm(it, place);
+  confirm(it, place, found);
 }
 
 /* ---- swiping ---- */
@@ -293,25 +290,14 @@ function showPhoto(at){
 
 /* ---- checking photos, to take them off the card ---- */
 function strip(it){
-  const visits = it.visits.filter(v => v.photos.length);
-  const check = (data, label) => `<label class="check"><input type="checkbox" ${data} aria-label="${label}"></label>`;
-  return `<div class="thumbs">${visits.map(v =>
-    (visits.length > 1 ? `<label class="day"><input type="checkbox" data-day="${esc(v.ref)}">${facts(v.date) || 'No date'}</label>` : '')
-    + v.photos.map(ref => {
-      const i = it.photo_refs.indexOf(ref);
-      return `<div class="thumb"><img alt="" draggable="false" loading="lazy" data-photo="${i}" class="${i ? '' : 'on'}" src="${photoUrl(ref)}">${check(`data-pick="${esc(ref)}"`, 'Select this photo')}</div>`;
-    }).join('')).join('')}</div>`;
+  return `<div class="thumbs">${it.photo_refs.map((ref, i) =>
+    `<div class="thumb"><img alt="" draggable="false" loading="lazy" data-photo="${i}" class="${i ? '' : 'on'}" src="${photoUrl(ref)}">
+      <label class="check"><input type="checkbox" data-pick="${esc(ref)}" aria-label="Select this photo"></label></div>`).join('')}</div>`;
 }
 function markPicked(fresh){
   const it = state.deck[0];
   const card = document.querySelector('.stack .card:last-child');
   card.querySelectorAll('[data-pick]').forEach(box => { box.checked = picked.has(box.dataset.pick); });
-  card.querySelectorAll('[data-day]').forEach(box => {
-    const {photos} = it.visits.find(v => v.ref === box.dataset.day);
-    const n = photos.filter(ref => picked.has(ref)).length;
-    box.checked = n === photos.length;
-    box.indeterminate = n > 0 && n < photos.length;
-  });
   // The question is now about these photos, so the rest of the card waits.
   document.querySelectorAll('.stack .card').forEach(el => el.classList.toggle('live', el === card && !choosing(it) && !picked.size));
   card.querySelector('.side').inert = picked.size > 0;
@@ -334,12 +320,42 @@ export function somewhereElse(){
   splitOff(it, gone, choosing(it) ? null : it);
 }
 deck.addEventListener('change', e => {
-  const {pick, day} = e.target.dataset;
-  if(!e.target.closest('.card:last-child')) return;
-  const refs = pick ? [pick] : state.deck[0].visits.find(v => v.ref === day).photos;
-  refs.forEach(ref => e.target.checked ? picked.add(ref) : picked.delete(ref));
+  const ref = e.target.dataset.pick;
+  if(!ref || !e.target.closest('.card:last-child')) return;
+  if(e.target.checked) picked.add(ref); else picked.delete(ref);
   e.target.blur();  // so that the keyboard goes back to answering
   markPicked();
+});
+
+/* ---- the right place isn't on the list: type it ---- */
+let waitToFind = 0;
+deck.addEventListener('input', e => {
+  if(!e.target.matches('.find')) return;
+  clearTimeout(waitToFind);
+  waitToFind = setTimeout(showFound, 200, e.target);
+});
+async function showFound(input){
+  const text = input.value.trim();
+  const list = input.nextElementSibling;
+  list.listed ??= list.innerHTML;
+  const found = text ? await find(text, state.deck[0].visit_refs[0]) : null;
+  if(input.value.trim() !== text) return;  // more was typed meanwhile
+  list.found = found;
+  list.innerHTML = found ? foundButtons(found, text) : list.listed;
+}
+function pickFound(which){
+  const input = document.querySelector('.stack .card:last-child').querySelector('.find');
+  const {found} = input.nextElementSibling;
+  if(!found) return;
+  const it = state.deck[0];
+  const place = foundPlace(which, found, input.value.trim(), it);
+  input.value = '';
+  pick(it, place, place.why || 'not on the map');
+}
+deck.addEventListener('keydown', e => {
+  if(!e.target.matches('.find')) return;
+  if(e.key === 'Escape'){ e.target.value = ''; showFound(e.target); e.target.blur(); }
+  else if(e.key === 'Enter') pickFound(e.target.nextElementSibling.found?.length ? 0 : 'typed');
 });
 deck.addEventListener('pointerover', e => {  // pointing at a small photo is enough
   if(e.target.dataset.photo && !drag && e.target.closest('.card:last-child')) showPhoto(Number(e.target.dataset.photo));
@@ -357,6 +373,7 @@ deck.addEventListener('click', e => {
   else if(b.dataset.picked === 'split') somewhereElse();
   else if(b.dataset.answer === 'not-food') notFood();
   else if(b.dataset.answer) answer(b.dataset.answer === 'yes');
+  else if(b.dataset.pickFound) pickFound(b.dataset.pickFound);
   else if(b.dataset.choice) choose(b.dataset.choice);
   else if(b.dataset.try){
     const it = state.other.wantToTry[b.dataset.try];

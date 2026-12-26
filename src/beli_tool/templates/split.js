@@ -20,12 +20,8 @@ export function dropFrom(it, photo_refs){
    then sends its own version of it. */
 function takeOff(it, gone){
   const photo_refs = it.photo_refs.filter(ref => !gone.includes(ref));
-  const visits = it.visits
-    .map(v => ({...v, photos:v.photos.filter(ref => !gone.includes(ref))}))
-    .filter(v => v.photos.length)
-    .map(v => ({...v, ref:v.photos[0]}));  // a visit goes by its first photo
-  const left = {...it, mixed:false, photo_refs, visits, visit_refs:visits.map(v => v.ref), visit_date:visits[0]?.date,
-                map_ref:it.map_ref ?? it.visit_refs[0]};
+  // A meal goes by its first photo.
+  const left = {...it, photo_refs, visit_refs:photo_refs.slice(0, 1), map_ref:it.map_ref ?? it.visit_refs[0]};
   state.deck = state.deck.flatMap(other => other !== it ? [other] : photo_refs.length ? [left] : []);
 }
 

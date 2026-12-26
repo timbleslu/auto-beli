@@ -34,8 +34,6 @@ class Ledger:
         self._lock = threading.Lock()
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         with self._lock:
-            if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'handled'").fetchone():
-                self.conn.execute("PRAGMA user_version = 2")  # new, so nothing to catch up on
             self.conn.execute(
                 """CREATE TABLE IF NOT EXISTS handled (
                     place_id TEXT PRIMARY KEY,
@@ -60,6 +58,9 @@ class Ledger:
                     place_id TEXT PRIMARY KEY, card TEXT, review TEXT DEFAULT ''
                 )"""
             )
+            version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+            if version < 3:
+                self._start_over(version)
             # Photos the user moved to a card of their own, or said "None of these"
             # about. The latest row for a photo counts, except that every row's
             # places stay ruled out.
@@ -68,33 +69,17 @@ class Ledger:
                     n INTEGER PRIMARY KEY, photo TEXT, label TEXT, not_places TEXT, search INTEGER
                 )"""
             )
-            version = self.conn.execute("PRAGMA user_version").fetchone()[0]
-            if version < 2:
-                # There were two searches, so 3 was Couldn't place. It's 4 now that there are three.
-                self.conn.execute("UPDATE splits SET search = 4 WHERE search = 3")
-            if version == 1:  # from 0, bring_back() does it
-                self.conn.execute("PRAGMA user_version = 2")
             self.conn.commit()
 
-    def old_nones(self) -> set[str]:
-        """Visits answered "None of these" before that led to a wider search, when
-        it dropped the photos. Empty once they've been brought back."""
-        with self._lock:
-            if self.conn.execute("PRAGMA user_version").fetchone()[0] >= 1:
-                return set()
-            rows = self.conn.execute(
-                """SELECT place_id FROM handled
-                   WHERE place_id LIKE 'visit:%' AND place_id NOT LIKE 'visit:stay:%'
-                     AND action = 'dismissed' AND name = ''
-                     AND substr(place_id, 7) NOT IN (SELECT photo FROM splits WHERE search > 0)"""
-            ).fetchall()
-        return {row[0] for row in rows}
-
-    def bring_back(self, visits: list[str]) -> None:
-        with self._lock:
-            self.conn.executemany("DELETE FROM handled WHERE place_id = ?", [(v,) for v in visits])
-            self.conn.execute("PRAGMA user_version = 2")
-            self.conn.commit()
+    def _start_over(self, version: int) -> None:
+        """Until version 3, a card could mix days and places and its list could lack the
+        right one, so what was said about those lists is asked again. The answers are
+        kept in splits_before_3. Yes, "Not food" and reviews all still count."""
+        if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'splits'").fetchone():
+            self.conn.execute("ALTER TABLE splits RENAME TO splits_before_3")
+        if version < 1:  # "None of these" was stored like this
+            self.conn.execute("DELETE FROM handled WHERE place_id LIKE 'visit:%' AND action = 'dismissed' AND name = ''")
+        self.conn.execute("PRAGMA user_version = 3")
 
     def split(self, photos: list[str], not_places: list[str] = (), search: int = 0) -> None:
         label = uuid4().hex
@@ -210,6 +195,14 @@ class Ledger:
                 [(f"visit:{p}",) for p in photos],
             )
             self.conn.commit()
+
+    def not_food(self) -> set[str]:
+        """The photos that were dropped for good."""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT place_id FROM handled WHERE place_id LIKE 'visit:%' AND name = 'Not food'"
+            ).fetchall()
+        return {row[0].removeprefix("visit:") for row in rows}
 
     def confirm(self, card: dict) -> None:
         """The user said yes, that's the place. Any review written before is kept,

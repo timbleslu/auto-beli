@@ -58,3 +58,9 @@ for name in ("no food", "table or cup, no food"):
     note(f"surest wrong: {name}", "\n".join(f"{p[-16:]} food={r['food']:.2f} " + ",".join(k for k, _ in sorted(r.items(), key=lambda x: -x[1])[:6]) + f" | coco: {','.join(sorted(has[int(p[-16:-4])]))}" for r, p in worst))
 miss = sorted(zip(out["food101"], food), key=lambda x: x[0].get("food", 0))[:12]
 note("least sure of real food", "\n".join(f"{p} food={r['food']:.2f} " + ",".join(k for k, _ in sorted(r.items(), key=lambda x: -x[1])[:6]) for r, p in miss))
+
+# The tool's own check, on the same pictures, four at a time.
+from beli_tool.food import SURE, FoodCheck
+t = time.time(); check = FoodCheck(lambda p: p)
+kept = {name: sum(v >= SURE for v in check.scores(paths).values()) / len(paths) for name, paths in sets.items()}
+note("the tool", f"at {SURE}: " + ", ".join(f"{k} {v:.1%}" for k, v in kept.items()) + f"; {(time.time()-t)/sum(map(len, sets.values()))*1000:.0f} ms each")
