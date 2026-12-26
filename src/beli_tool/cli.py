@@ -105,10 +105,14 @@ def scan(
     )
     photos = sum(r.photo_count for r in photo_raws)
     print(f"\r  {len(photo_raws)} meals found, with {photos} photos of food.", flush=True)
-    if food.works and dropped:  # how it does on what the user already answered
-        wrong = sum(score >= SURE for score in food.scores(dropped).values())
-        print(f'  Of the {len(dropped)} photos you marked "Not food", it would have shown you {wrong}.', flush=True)
-        log.info("food check: %d of %d photos marked Not food look like food", wrong, len(dropped))
+    if food.works:  # how it does on what the user already answered
+        confirmed = {photo for place in [*ledger.to_rank(), *ledger.done()] for photo in place["photo_refs"]}
+        for answer, ids in (("Not food", dropped), ("Yes", confirmed - dropped)):
+            scores = food.scores(ids).values()
+            if scores:
+                passed = sum(score >= SURE for score in scores)
+                print(f'  Of {len(scores)} photos you answered "{answer}" to, {passed} pass the food check.', flush=True)
+                log.info("food check: %d of %d photos answered %s pass", passed, len(scores), answer)
     if about:
         print(f"  {about}", flush=True)
 

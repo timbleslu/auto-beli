@@ -162,7 +162,7 @@ class Save:
             text = "Saved on Beli"
         else:
             text = "Starred in Google Maps" if name == "Starred" else f"{name} list"
-        return text if distance_m is None else f"{text} · {_miles(distance_m)}"
+        return text if distance_m is None else f"{_miles(distance_m)} · {text}"
 
     def _when(self, days: int) -> str:
         if days == 0:
@@ -355,7 +355,7 @@ def find_by_name(text: str, raw: RawPlace, client, saved: SavedPlaces) -> list[P
     for c in others:
         if c.lat is not None and not any(c.place_id == s.place.place_id or s.is_same(c) for s in mine):
             c.distance_m = haversine_m(raw.lat, raw.lon, c.lat, c.lon)
-            c.why = " · ".join(x for x in (c.address, _miles(c.distance_m)) if x)
+            c.why = " · ".join(x for x in (_miles(c.distance_m), c.address) if x)
             out.append(c)
     out.sort(key=lambda c: (c.place_id not in {s.place.place_id for s in mine},
                             float("inf") if c.distance_m is None else c.distance_m))

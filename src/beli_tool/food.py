@@ -33,7 +33,8 @@ def _recognizer() -> Callable[[str], float] | None:
             done, error = image.performRequests_error_([request], None)
             if not done:
                 raise OSError(str(error))
-            return max((float(o.confidence()) for o in request.results() if o.identifier() == "food"), default=0.0)
+            # It lists every label it knows. If "food" isn't one, that says nothing about the photo.
+            return next(float(o.confidence()) for o in request.results() if o.identifier() == "food")
 
     return look
 

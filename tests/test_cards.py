@@ -148,7 +148,7 @@ def test_a_place_that_beli_has_no_position_for_goes_by_its_name():
     lost = Save(RawPlace(source="beli", name="Lilia"), PlaceCandidate(
         place_id="g1", name="Lilia", address="", category="restaurant", link="https://beli.app.link/l"))
     [card] = _cards(_app([VISIT], Map(Lilia=10), [lost]))
-    assert (card["place_id"], card["link"], card["why"]) == ("g1", "https://beli.app.link/l", "Saved on Beli · 30 ft")
+    assert (card["place_id"], card["link"], card["why"]) == ("g1", "https://beli.app.link/l", "30 ft · Saved on Beli")
 
 
 def test_any_place_can_be_found_by_name_from_a_card():
@@ -208,16 +208,16 @@ def test_each_time_it_looks_further_nearest_first_and_never_past_the_distance():
     shown = []
     for search in (1, 2, 3, 0):
         assert _none(app, _cards(app)[0]) == search
-        shown += [(c["miles"], c["last_search"], _choices(c)) for c in _cards(app)]
+        shown += [(c["last_search"], _choices(c)) for c in _cards(app)]
     assert shown == [
-        (2, False, ["Before", "Month later", "Long ago"]), (5, False, ["Ranked since", "Diner"]), (15, True, ["After"]),
+        (False, ["Before", "Month later", "Long ago"]), (False, ["Ranked since", "Diner"]), (True, ["After"]),
     ]
 
 
 def test_an_option_says_when_it_was_saved_and_how_far_it_is():
     app = _app([VISIT], Map(Lilia=0), SAVES)
     _none(app, _cards(app)[0])
-    assert _cards(app)[0]["candidates"][0]["why"] == "Saved 2 days before · 1.9 mi"
+    assert _cards(app)[0]["candidates"][0]["why"] == "1.9 mi · Saved 2 days before"
     _none(app, _cards(app)[0])
     assert next(c for c in _cards(app)[0]["candidates"] if c["name"] == "Ranked since")["ranked"]
 

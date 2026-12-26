@@ -81,7 +81,7 @@ def test_saved_then_visited_is_suggested_for_ranking_not_for_trying():
     saves = [RawPlace(source="maps", name="Lilia", source_list="Want to go")]
     q = build_queue(saves, [_visit("a", date(2026, 1, 1))], Client(), led)
     assert [m.match.name for m in q.been] == ["Lilia"]
-    assert q.been[0].match.why == "Want to go list · 10 ft"
+    assert q.been[0].match.why == "10 ft · Want to go list"
     assert q.want_to_try == []
 
 

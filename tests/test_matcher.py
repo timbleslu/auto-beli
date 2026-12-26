@@ -139,7 +139,7 @@ def test_a_saved_place_beats_a_nearer_unsaved_one():
     client = FakeClient(nearby=[_place("near", "Deli", 5), _place("Lilia", "Lilia", 40)])
     m = match_photo_cluster(_visit(), client, SavedPlaces([_saved("Lilia", 40)]))
     assert m.status == "confident" and m.match.name == "Lilia"
-    assert m.match.why == "Want to go list · 130 ft"
+    assert m.match.why == "130 ft · Want to go list"
     assert [c.name for c in m.candidates] == ["Deli"]  # still offered under "Wrong place?"
 
 
@@ -213,7 +213,7 @@ def test_beli_save_from_around_the_visit_beats_a_closer_place():
     lilia = _beli("Lilia", 50, saved=date(2026, 4, 9), link="https://beli.app.link/l")
     m = match_photo_cluster(_VISIT, client, SavedPlaces([lilia]))
     assert m.status == "confident" and m.match.name == "Lilia"
-    assert m.match.why == "Saved 3 days before · 160 ft"
+    assert m.match.why == "160 ft · Saved 3 days before"
     # Beli's own entry replaces the map's, so the link and id carry over once.
     assert m.match.link == "https://beli.app.link/l" and m.match.place_id == "g-Lilia"
     assert [c.name for c in m.candidates] == ["Bedford Deli"]

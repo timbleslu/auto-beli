@@ -13,7 +13,7 @@ from beli_tool.models import MatchedPlace, PlaceCandidate, RawPlace
 from beli_tool.photos_collector import visit_from
 
 _HOME_M = 60.0  # food at home counts only this close to a saved place
-_CLOSE_SECOND = 0.35  # about 50 m: how far a place still to rank can trail one that's done
+_CLOSE_SECOND = 0.7  # about 100 m: how far a place still to rank can trail one that's done
 
 
 @dataclass

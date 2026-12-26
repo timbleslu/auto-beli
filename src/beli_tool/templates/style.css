@@ -153,6 +153,8 @@ details .place { margin-bottom:var(--gap); }
   .side .map { flex:1; min-height:140px; height:auto; }
   .choosing .map { order:1; }
   .choices { min-height:0; gap:6px; padding-top:8px; overflow-y:auto; }
+  .choices > * { flex:none; }  /* too many scroll rather than shrink */
+  .choices small { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .choices .btn { min-height:38px; padding-block:4px; }
   .choice a { padding-block:8px; }
   .thumbs { --thumb:76px; flex-wrap:wrap; max-height:190px; overflow:hidden auto; }  /* two rows and a bit, then it scrolls */

@@ -136,7 +136,7 @@ function card(it){
   const day = `<p class="muted">${facts(it.visit_date)}</p>`;
   if(choosing(it)) return `<article class="card choosing">${photo}<div class="side">
     <div class="text"><h2>Which one was it?</h2>
-      ${it.search ? `<p>Up to ${it.miles} miles away.</p>` : ''}${day}</div>${refs.length ? map : ''}
+      ${day}</div>${refs.length ? map : ''}
     <input class="find" type="search" placeholder="Not listed? Type its name" aria-label="Type the restaurant's name" autocomplete="off">
     <div class="choices">${it.candidates.map((c, i) =>
       `<div class="choice"><button class="btn" data-choice="${i}">${i + 1}. ${esc(c.name)}${c.why ? `<small>${esc(c.why)}</small>` : ''}</button>

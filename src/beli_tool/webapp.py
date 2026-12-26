@@ -109,7 +109,6 @@ def _serialize(m: MatchedPlace) -> dict:
         "note": m.raw.note,
         "maps": _google_maps(m.match) if m.match else None,
         "search": m.raw.search,
-        "miles": _miles(m.raw.search),
         "last_search": m.raw.search == max(SEARCHES),
         "candidates": [_option(c) for c in m.candidates],
     }
@@ -166,11 +165,13 @@ _MAP_REACH_M = 1000  # a save in another city would shrink the map to nothing
 def _visible(
     items: list[MatchedPlace], handled: set[str], waiting: set[str] = frozenset()
 ) -> list[MatchedPlace]:
-    """The cards still to answer, given what's handled and what's waiting to be ranked."""
-    out = []
+    """The cards still to answer, given what's handled and what's waiting to be ranked.
+    Last come those that are most likely about a place that's done."""
+    out, later = [], []
     for m in items:
         if visit_id(m.raw.photo_ref or "") in handled or settled(m, handled):
             continue
+        into = out
         options = [
             c.model_copy(update={"ranked": True, "why": "Already done"})
             if c.place_id in handled and c.place_id not in waiting else c
@@ -178,10 +179,11 @@ def _visible(
         ]
         if m.match and (m.match.ranked or m.match.place_id in handled):  # there again, or next door?
             m = m.model_copy(update={"status": "ambiguous", "match": None})
+            into = later
         elif m.match:
             options = options[1:]
-        out.append(m.model_copy(update={"candidates": options}))
-    return out
+        into.append(m.model_copy(update={"candidates": options}))
+    return out + later
 
 
 def create_app(

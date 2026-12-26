@@ -140,12 +140,9 @@ under Settings → Personal content.) AirDrop the file to your Mac. That's all: 
 `~/Library/Application Support/beli-tool/inbox/` is used, and the run says which.
 If macOS asks whether Terminal may read those folders, allow it or use `inbox/`.
 
-It adds two things, both good to about a block and never based on the place
-Google guessed:
-
-- Food photos with no location are placed by where you were at the time.
-- A stop of 25 minutes to 4 hours within 100 m of a place you'd saved about two
-  weeks either side gets a card even without photos. These come last.
+With it, food photos that have no location are placed by where you were at the time.
+That's good to about a block and never based on the place Google guessed, so these
+only suggest places of yours, and come last.
 
 The file is read on your Mac and isn't copied or sent anywhere. It's a full
 record of where you've been, so delete it from Downloads when you're done with it.
@@ -153,23 +150,27 @@ record of where you've been, so delete it from Downloads when you're done with i
 ## 8. Run it
 
 From a terminal: `beli-tool run`. Or open **Beli Staging.app**. It scans, then
-opens the page in your browser. Scan the code on it with your phone (same Wi-Fi),
+opens the page in your browser. The first time, it also looks at every photo that
+Photos calls food, to be sure that it is. It remembers the answers, so stopping it
+loses little and the next run is quick. Scan the code on it with your phone (same Wi-Fi),
 or type in the printed address, like `http://192.168.1.42:8000/?t=AbC123`.
 
 The `?t=` token is required: it's what stops anyone else on a coffee-shop
 network from browsing your photos and location history. It changes every run.
 
-**Check** shows one restaurant at a time, with all your photos of it. It's laid out
-for a laptop; on a phone, scroll the card.
+**Check** shows one meal at a time. It's laid out for a laptop; on a phone, scroll the
+card.
 
 - **Yes** (swipe right, or →) sends the place to Rank.
 - **No** (swipe left, or ←) asks which nearby place it was. Click it, or press its
-  number.
-- **Look harder** (or `0`), if it was none of these, looks further each time:
-  1. Up to 2 miles: places you saved on Beli in the two weeks before and after.
-  2. Up to 5 miles: what you saved within three months, and every restaurant within
-     500 m.
-  3. Up to 15 miles: anything on your Beli lists, and every restaurant within 1 km.
+  number. Your own places come first, the closest on top.
+- **Not listed? Type its name** finds any place on your Beli lists, and any restaurant
+  nearby. Enter picks the first one.
+- **Look harder** (or `0`), if it was none of these, looks further each time, with the
+  closest first:
+  1. Up to 2 miles for places on your Beli lists.
+  2. Up to 5 miles, and every restaurant within 500 m.
+  3. Up to 15 miles, and every restaurant within 1 km.
   4. **Still no** moves the photos to **Couldn't place**, under Rank. There you can
      search for the restaurant by name, put the photos back in Check, or drop them.
 
@@ -178,11 +179,10 @@ for a laptop; on a phone, scroll the card.
   back.
 - **Not food** (or `f`) drops all the photos on the card for good. It's the only
   answer that does; the others keep them.
-- **Checkboxes** take some photos off a card: check them, or a date for that whole
-  visit. Then **Not food** (or `f`) drops just those, and **Somewhere else** (or `s`)
-  gives them their own card, which comes next. Your answer to the card is then about
-  the photos that are left. Esc unchecks all. The card says "From two places?" where
-  that looks likely.
+- **Checkboxes** take some photos off a card: check them, then **Not food** (or `f`)
+  drops just those, and **Somewhere else** (or `s`) gives them their own card, which
+  comes next. Your answer to the card is then about the photos that are left. Esc
+  unchecks all.
 - Click a photo to see all of it, full size. ← and → go through the rest; click it
   or press Esc to close. Pointing at a small photo shows it on the card.
 - On the map, the blue dot is where the photos were taken and the pin is the
@@ -220,8 +220,9 @@ for a laptop; on a phone, scroll the card.
 | The map has no streets | They couldn't be downloaded. The dot and pin are still right, and it tries again a minute later. |
 | "Couldn't read …Timeline….json" | It isn't an iPhone Timeline export, or it's cut off. Export it again (step 7). |
 | Phone can't load the URL | Different Wi-Fi, or the `?t=` token is missing/stale. |
-| A visit matched the wrong restaurant | Say No and pick the right one. GPS drifts indoors; the nearest food hit isn't always right. |
-| A meal is missing | See "left out" under Check once you've been through everything. No food was recognized in the photos, it's somewhere you photograph constantly, or it's beside a place you've already ranked. |
+| A meal matched the wrong restaurant | Say No and pick the right one. GPS drifts indoors; the nearest food hit isn't always right. |
+| A place you saved wasn't on the list | Type its name on the card. The Terminal window then says how far from the photos Beli has it, which is the thing to look at. |
+| A meal is missing | See "left out" under Check once you've been through everything. It's somewhere you photograph constantly, right by a place you've already ranked, or macOS wasn't sure the photos were food. |
 | "Couldn't download the list of restaurants" | No internet, or the dataset is briefly unavailable. Your saved places still match. Tap Rescan to try again. |
 | Places under "Couldn't match" | On a Google Maps list, but no restaurant was found by that name. |
 
