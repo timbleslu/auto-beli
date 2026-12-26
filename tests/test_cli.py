@@ -39,9 +39,9 @@ class ThreeVisitSource:
         from datetime import datetime
         from beli_tool.clustering import PhotoPoint
         return [
-            PhotoPoint("a", 40.0, -73.0, datetime(2026, 1, 1, 12, 0)),
-            PhotoPoint("b", 41.0, -74.0, datetime(2026, 2, 1, 12, 0)),
-            PhotoPoint("c", 42.0, -75.0, datetime(2026, 3, 1, 12, 0)),
+            PhotoPoint("a", 40.0, -73.0, datetime(2026, 1, 1, 12, 0), True),
+            PhotoPoint("b", 41.0, -74.0, datetime(2026, 2, 1, 12, 0), True),
+            PhotoPoint("c", 42.0, -75.0, datetime(2026, 3, 1, 12, 0), True),
         ]
 
 
