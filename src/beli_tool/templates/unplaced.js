@@ -1,8 +1,9 @@
-/* Couldn't place: photos that even the widest search had no restaurant for. Find it
+/* Couldn't place: meals that even the widest search had no restaurant for. Find it
    by name, have them asked about again, or drop them. */
 import {act, draw, state} from './app.js';
+import {find, foundButtons, foundPlace} from './find.js';
 import {dropPhotos} from './split.js';
-import {esc, facts, photoUrl, countPhotos} from './util.js';
+import {facts, photoUrl, countPhotos} from './util.js';
 import {view} from './viewer.js';
 
 // Kept between redraws, so that it stays open and keeps what was typed.
@@ -37,12 +38,10 @@ function newRow(u){
 async function search(row, text){
   const list = row.querySelector('.choices');
   if(!text){ list.replaceChildren(); return; }
-  const r = await fetch(`/api/find?${new URLSearchParams({q:text, ref:row.unplaced.visit_refs[0]})}`).catch(() => null);
+  const found = await find(text, row.unplaced.visit_refs[0]);
   if(row.querySelector('input').value.trim() !== text) return;  // more was typed meanwhile
-  row.found = r?.ok ? await r.json() : [];
-  list.innerHTML = row.found.map((c, i) =>
-      `<button class="btn" data-pick="${i}">${esc(c.name)}<small>${esc(c.why || c.address)}</small></button>`).join('')
-    + `<button class="btn" data-pick="typed">Use “${esc(text)}”<small>Not found? It goes to Rank under this name.</small></button>`;
+  row.found = found;
+  list.innerHTML = foundButtons(found, text);
 }
 box.addEventListener('input', e => {
   clearTimeout(timer);
@@ -51,9 +50,9 @@ box.addEventListener('input', e => {
 box.addEventListener('click', e => {
   const row = e.target.closest('.place');
   if(!row) return;
-  const {photo_refs, visit_refs, visit_date, lat, lon} = row.unplaced;
+  const {photo_refs, visit_refs, visit_date} = row.unplaced;
   if(e.target.matches('.place > img')) return view(photo_refs, 0);
-  const {do:what, pick} = e.target.closest('button')?.dataset ?? {};
+  const {do:what, pickFound:pick} = e.target.closest('button')?.dataset ?? {};
   const settled = () => { state.unplaced = state.unplaced.filter(u => u !== row.unplaced); draw(); };
   if(what) settled();
   if(what === 'again') return act('/api/ask-again', {photo_refs}, {text:'Back in Check, from the start.'});
@@ -61,7 +60,7 @@ box.addEventListener('click', e => {
   if(!pick) return;
   const name = row.querySelector('input').value.trim();
   settled();
-  const place = pick === 'typed' ? {place_id:`typed:${name.toLowerCase()}`, name, address:'', link:null, lat, lon} : row.found[pick];
+  const place = foundPlace(pick, row.found, name, row.unplaced);
   if(place.ranked){
     const ids = {visit_refs, bucket:'been', name:place.name};
     return act('/api/skip', ids, {text:`${place.name} is already ranked.`, undo:{path:'/api/undo', body:ids}});

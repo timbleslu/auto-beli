@@ -115,7 +115,7 @@ async function rescan(){
 $('rescan').onclick = rescan;
 document.querySelectorAll('[data-view-to]').forEach(b => b.onclick = () => show(b.dataset.viewTo));
 document.addEventListener('keydown', e => {
-  if(viewing() || e.target.matches('textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if(viewing() || e.target.matches('textarea, input[type=search]') || e.metaKey || e.ctrlKey || e.altKey) return;
   if(e.key === 'ArrowRight') answer(true);
   else if(e.key === 'ArrowLeft') answer(false);
   else if(e.key === 'f') notFood();

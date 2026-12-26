@@ -8,15 +8,11 @@ from datetime import datetime
 from pathlib import Path
 from statistics import median
 
-from beli_tool.clustering import haversine_m
-from beli_tool.models import RawPlace
-
 log = logging.getLogger(__name__)
 
 _NAMES = ("*Timeline*.json", "location-history*.json")
 _MEAL_MIN, _MEAL_MAX = 25 * 60, 240 * 60  # seconds
 _NEAR_IN_TIME = 10 * 60
-_SAME_OUTING_M = 150.0
 
 
 @dataclass
@@ -54,28 +50,6 @@ class Timeline:
         if near:
             return near
         return next(((s.lat, s.lon) for s in self.stays if s.start.timestamp() <= t <= s.end.timestamp()), None)
-
-    def visits(self, photo_visits: list[RawPlace], since=None) -> list[RawPlace]:
-        """Meal-length stays that no photo visit already covers."""
-        by_day: dict = {}
-        for r in photo_visits:
-            if r.food is not False:
-                by_day.setdefault(r.visit_date, []).append(r)
-        out = []
-        for s in self.stays:
-            day = s.start.date()
-            if (since and day < since) or any(
-                haversine_m(s.lat, s.lon, r.lat, r.lon) <= _SAME_OUTING_M for r in by_day.get(day, ())
-            ):
-                continue
-            minutes = round((s.end - s.start).total_seconds() / 60)
-            length = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
-            out.append(RawPlace(
-                source="timeline", lat=s.lat, lon=s.lon, visit_date=day, rough=True,
-                photo_ref=f"stay:{s.start.isoformat()}",
-                note=f"No photos, but your Timeline has you around here for {length}.",
-            ))
-        return out
 
     def _stay(self, entry: dict) -> Stay | None:
         visit = entry.get("visit")

@@ -1,11 +1,10 @@
 import json
 import os
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from beli_tool.clustering import PhotoPoint
-from beli_tool.models import RawPlace
 from beli_tool.photos_collector import collect_photos
 from beli_tool.timeline import Timeline, find_timeline
 
@@ -55,22 +54,6 @@ def test_where_you_were_at_a_moment():
     assert t.where(DINNER + timedelta(hours=5)) is None
 
 
-def test_a_visit_with_photos_is_not_listed_twice():
-    t = Timeline(stay(DINNER, 75, HERE))
-    (v,) = t.visits([])
-    assert v.rough and v.visit_date == date(2026, 3, 3) and v.photo_refs == []
-    assert "1 h 15 min" in v.note
-
-    def photo(**kw):
-        return RawPlace(**{"source": "photos", "lat": 40.7005, "lon": -73.9, "visit_date": v.visit_date, **kw})
-
-    assert t.visits([photo()]) == []
-    assert t.visits([photo(food=False)])  # photos of something else don't count
-    assert t.visits([photo(lat=40.72)])
-    assert t.visits([photo(visit_date=date(2026, 3, 4))])
-    assert t.visits([], since=date(2026, 4, 1)) == []
-
-
 def test_finds_the_newest_export_that_can_be_read(tmp_path):
     assert find_timeline(tmp_path, tmp_path / "missing") == (None, None)
 
@@ -91,7 +74,7 @@ def test_a_photos_own_position_beats_the_timeline():
         def points(self, since=None, locate=None):
             return [
                 PhotoPoint("a", 40.7000, -73.9, DINNER, food=True),
-                PhotoPoint("b", 40.7005, -73.9, DINNER, food=True, rough=True),
+                PhotoPoint("b", 40.7004, -73.9, DINNER, food=True, rough=True),
             ]
 
     (raw,) = collect_photos(Source(), locate=lambda when: None)

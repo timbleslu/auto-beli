@@ -33,7 +33,7 @@ Beli**, with extra weight on places saved around the time the photos were taken.
 | Where are reviews written? | On the page, saved on the Mac. | Typing is easiest on the laptop and Beli is on the phone. The Mac holds the text; the phone copies it. Posting it to Beli would mean writing through the private API, which is ruled out below. |
 | Where does ranking happen? | In Beli. | Beli scores by comparing against places already ranked. A copy of that here would be a second ranking step. |
 | Want to Try | Kept, collapsed. | App-store reviews say Beli can import Google Maps pins itself, but only as Want to Try. Been is the gap. |
-| Is it a meal? | Use the labels Apple Photos already computed. | On-device metadata; no image leaves the Mac. No labels means "unknown", and unknown visits are kept. |
+| Is it food? | Apple Photos' label picks the photos, then macOS's image recognition (`VNClassifyImageRequest`) has to be sure too. | The label alone let through far too much that isn't food. Both work on the Mac, so no image leaves it. A photo that isn't on the Mac goes by the label. The cutoff is a confidence of 0.1: measured on macOS 15, 89% of 700 pictures of dishes score higher, and none of 900 pictures without food or tableware do (the highest is 0.03). At 0.6 it would have missed 62% of the dishes. A photo of only a drink doesn't count. |
 | Where do restaurants come from? | `auto`: Google with a key, Overture Maps without. | The first run works with no setup. OpenStreetMap's public search server was tried first and timed out on a real run; it's meant for map editors, not apps. Overture is a file, so only the areas needed are downloaded, and nothing rate-limits the matching. Every visit can be matched, not 300 a run. |
 | What does the map on a card use? | Overture's vector tiles, drawn as SVG on the Mac. | A hosted map would be told where every photo was taken, or need a key. One 2 km tile covers a neighbourhood: about 1.6 MB to download, 0.2 MB kept. The credit line is required by the data's license. |
 | Pictures of the restaurant? | A link to its Google Maps page. | Beli's own API gives no pictures of places. Google's need an API key with billing, and its terms don't allow keeping them. Beli's place ids are Google's, so the link opens the exact place. |
@@ -41,42 +41,52 @@ Beli**, with extra weight on places saved around the time the photos were taken.
 
 ## Matching
 
-Each photo visit scores every candidate (nearby food places, plus saved places
-within 150 m):
+Each meal scores every candidate (nearby food places, plus saved places within
+150 m, or as far as the photos' position is unsure if that's more):
 
     score = distance (1.0 at 0 m, 0 at 150 m)
-          + 0.5 if saved
-          + 0.8 x closeness in time (halves every 14 days between save and visit)
+          + 0.5 if saved or ranked
+          + up to 0.2 for a save close in time to the meal (halves every 14 days)
+          + 0.8 if Beli has a visit logged within a day of it
 
-The top score wins outright if it leads by 0.15; otherwise the card lists the
-contenders. Saying No to a match offers the other nearby places.
+Distance decides. The timing bonus is worth 30 m at most, so it only settles places
+that are about as close. The top score wins outright if it leads by 0.15; otherwise
+the card asks. Either way every saved place within 400 m is among the options, whatever
+its date, with the user's own places first and the closest on top. The name can also be
+typed on the card, and what the page finds that way is logged with its distance, as
+that's a place the list missed.
 
-### One card per restaurant
+### One card per meal
 
-Visits won by the same place share a card, with all their photos. An unclear visit
-joins the likeliest place it could be if a visit clearly there was within 50 m;
-otherwise unclear visits within 50 m that share half their options go together. The
-card's place is decided by the average score over its visits. In a simulated
-history with repeat visits this gave 647 cards for 610 restaurants, down from 925;
-70 of them mix two neighbours, up from 55. So a card with an unclear visit, or with
-photos that moved 40 m after half an hour, asks "From two places?", until the user has
-taken photos off it. On any card, checked photos can be given their own card or dropped
-as not food, and the next answer is about the rest. A split is stored per photo, so it survives a rescan, and the photos that
-were split off can't be matched to the place they were split from.
+A photo joins a meal if it was taken within 50 m of every photo of it and at most 90
+minutes after the last one. So a card can't drift down a street, or hold two days or
+two meals. The meal is put where its photos are, the ones with the most accurate
+positions counting most.
+
+Up to 0.15.0 a card was one restaurant: visits up to six hours long, merged over days
+and near neighbours. One wrong match then hid several meals, and a card could mix
+places. Three more rules hid places the user had saved: any answered place among the
+options hid the card, a place more than 150 m away was only offered if saved within two
+weeks, and a recent save outweighed a closer one. In a simulated history (433 saves, 304
+ranked, real places, 12 to 180 m of GPS error) these changes took saved places that never
+came up from 50 of 263 to 7.
+
+On any card, checked photos can be given their own card or dropped as not food, and the
+next answer is about the rest. A split is stored per photo, so it survives a rescan, and
+the photos that were split off can't be matched to the place they were split from.
 
 ### Look harder
 
 None of the places shown fit. Each time this rules out everything shown and looks further:
 
-| Search | Your places, up to | Saved around the visit | Any restaurant within | Shown |
-|:--|:--|:--|:--|:--|
-| 1 | 2 miles | 14 days | | 8 |
-| 2 | 5 miles | 90 days | 500 m | 10 of yours, 20 in all |
-| 3 | 15 miles | any time | 1 km | 10 of yours, 20 in all |
-| none left, "Still no" | | | | moved to Couldn't place |
+| Search | Your places, up to | Any restaurant within |
+|:--|:--|:--|
+| 1 | 2 miles | 150 m |
+| 2 | 5 miles | 500 m |
+| 3 | 15 miles | 1 km |
+| none left, "Still no" | | moved to Couldn't place |
 
-Before 0.15.0 the first search had no distance limit, which offered places a hundred
-miles from the photos. A search with nothing new to show is skipped. The first "Look
+The closest come first, and when they were saved doesn't matter. A search with nothing new to show is skipped. The first "Look
 harder" answers on the spot; after that the card goes last and comes back with the next
 search. A place that's already ranked is
 offered too, as picking it settles the photos. In Couldn't place the user can search
@@ -84,16 +94,13 @@ by name (saves, then downloaded restaurants within 25 km, or the name as typed),
 the photos asked about again, or drop them.
 
 Only "Not food" drops photos for good, for the whole card or for the checked photos.
-Before 0.13.0 "None of these" did too. Those visits come back once, at search
-1, with the places that were turned down left out. Where one of the options was a
-ranked place they start over, since picking that was stored the same way.
+The first run of 0.16.0 asks again about photos that "Look harder" or "Somewhere else"
+was the answer to, since the lists were wrong. Yes, Not food and reviews are kept.
 
-A place already ranked in Beli gets the same 0.5, plus the timing bonus if Beli
-has a visit logged within a day of the photos. A visit won by a ranked place is
-dropped and counted; in a close call it's offered as "Already ranked in Beli",
-and those cards come last. Without the 0.5, a simulated New York history (real
-places, 18 m of GPS error) asked about 95% of the visits to ranked places; with
-it, 11%, at the cost of hiding 5% of new places.
+A meal won by a ranked or already answered place is left out only if no place still to
+rank trails it by 0.7 or less, about 100 m. Otherwise the card asks which of them it
+was, after all the surer ones. In the simulation that's 65 more cards than a limit of
+0.35, for 5 more places found.
 
 Save dates come from:
 
@@ -105,15 +112,12 @@ Save dates come from:
   remembers which saves were in the last export, so a save that is new in this
   one is known to fall between the two. The first import has no dates.
 
-A visit placed only by the Timeline is matched against saved places alone, and
-only if one within 100 m was saved within two weeks of it. Those cards come after
-all the others.
+A meal whose photos are only placed by the Timeline is matched against the user's own
+places alone, and comes after the others.
 
 ## Left out, and counted on the page
 
-- Visits where Photos labelled the pictures and none of them is food, unless a
-  place within 150 m was saved within two weeks of it.
+- Photos that aren't definitely food.
 - Spots photographed on 15+ different days (home, work), unless saved.
 - Places already ranked in Beli.
-- Visits with nowhere to eat nearby.
-- Food photos placed by the Timeline with no place saved around then nearby.
+- Meals with nowhere to eat nearby.

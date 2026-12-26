@@ -18,7 +18,7 @@ from beli_tool.clustering import haversine_m
 from beli_tool.ledger import Ledger
 from beli_tool.matcher import SEARCHES
 from beli_tool.models import MatchedPlace, PlaceCandidate
-from beli_tool.pipeline import Queue, merge_visits, visit_id
+from beli_tool.pipeline import Queue, settled, visit_id
 from beli_tool.places_client import PlacesError
 
 _PAGE = Path(__file__).parent / "templates"
@@ -47,6 +47,7 @@ class ConfirmReq(BaseModel):
     visit_date: date | None = None
     photo_refs: list[str] = []
     visit_refs: list[str] = []
+    found: str | None = None  # it wasn't on the list: what the search by name said about it
 
 
 class SplitReq(BaseModel):
@@ -102,19 +103,12 @@ def _serialize(m: MatchedPlace) -> dict:
         "photo_refs": m.raw.photo_refs,
         "why": m.match.why if m.match else None,
         "link": m.match.link if m.match else None,
-        "lat": m.match.lat if m.match else None,
-        "lon": m.match.lon if m.match else None,
-        "visit_refs": m.visit_refs,
-        "visits": [
-            {"ref": v.raw.photo_ref, "photos": v.raw.photo_refs,
-             "date": v.raw.visit_date.isoformat() if v.raw.visit_date else None}
-            for v in m.visits
-        ],
-        "mixed": m.mixed,
+        "lat": m.match.lat if m.match else m.raw.lat,
+        "lon": m.match.lon if m.match else m.raw.lon,
+        "visit_refs": [m.raw.photo_ref] if m.raw.photo_ref else [],
         "note": m.raw.note,
         "maps": _google_maps(m.match) if m.match else None,
         "search": m.raw.search,
-        "miles": _miles(m.raw.search),
         "last_search": m.raw.search == max(SEARCHES),
         "candidates": [_option(c) for c in m.candidates],
     }
@@ -133,15 +127,12 @@ def _option(c: PlaceCandidate) -> dict:
 
 def _unplaced(queue: Queue, handled: set[str]) -> list[dict]:
     out = []
-    for visits in queue.unplaced:
-        visits = [v for v in visits if visit_id(v.photo_ref) not in handled]
-        if visits:
-            latest = max(visits, key=lambda v: v.visit_date or date.min)
+    for meal in queue.unplaced:
+        if visit_id(meal.photo_ref) not in handled:
             out.append({
-                "photo_refs": [ref for v in visits for ref in v.photo_refs],
-                "visit_refs": [v.photo_ref for v in visits],
-                "visit_date": latest.visit_date.isoformat() if latest.visit_date else None,
-                "lat": latest.lat, "lon": latest.lon,
+                "photo_refs": meal.photo_refs, "visit_refs": [meal.photo_ref],
+                "visit_date": meal.visit_date.isoformat() if meal.visit_date else None,
+                "lat": meal.lat, "lon": meal.lon,
             })
     return out
 
@@ -174,32 +165,25 @@ _MAP_REACH_M = 1000  # a save in another city would shrink the map to nothing
 def _visible(
     items: list[MatchedPlace], handled: set[str], waiting: set[str] = frozenset()
 ) -> list[MatchedPlace]:
-    """The cards still to answer, given what's handled and what's waiting to be ranked."""
-    out = []
+    """The cards still to answer, given what's handled and what's waiting to be ranked.
+    Last come those that are most likely about a place that's done."""
+    out, later = [], []
     for m in items:
-        if m.match and m.match.place_id in handled:
+        if visit_id(m.raw.photo_ref or "") in handled or settled(m, handled):
             continue
-        if m.raw.search:
-            # Asked for, so it's all offered, also what these photos would only add to.
-            m = m.model_copy(update={"candidates": [
-                c.model_copy(update={"ranked": True, "why": "Already done"})
-                if c.place_id in handled and c.place_id not in waiting else c
-                for c in m.candidates
-            ]})
-        elif m.status == "ambiguous" and any(c.place_id in handled for c in m.candidates):
-            # Probably that place again, unless the user said it's somewhere else.
-            left = [c for c in m.candidates if c.place_id not in handled]
-            if not (m.raw.split and left):
-                continue
-            m = m.model_copy(update={"candidates": left})
-        if any(visit_id(ref) in handled for ref in m.visit_refs):
-            # "Not food" can settle one of several visits: ask about the others.
-            left = [v for v in m.visits if visit_id(v.raw.photo_ref) not in handled]
-            if not left:
-                continue
-            m = merge_visits(left)
-        out.append(m)
-    return out
+        into = out
+        options = [
+            c.model_copy(update={"ranked": True, "why": "Already done"})
+            if c.place_id in handled and c.place_id not in waiting else c
+            for c in ([m.match, *m.candidates] if m.match else m.candidates)
+        ]
+        if m.match and (m.match.ranked or m.match.place_id in handled):  # there again, or next door?
+            m = m.model_copy(update={"status": "ambiguous", "match": None})
+            into = later
+        elif m.match:
+            options = options[1:]
+        into.append(m.model_copy(update={"candidates": options}))
+    return out + later
 
 
 def create_app(
@@ -278,7 +262,7 @@ def create_app(
     @app.get("/api/map")
     def visit_map(ref: str, choices: bool = False, height: int = Query(150, ge=80, le=1000), _=Depends(guard)):
         """Where a visit was, with its match, or with every option numbered."""
-        m = next((m for m in _visible(state["queue"].been, ledger.handled_ids("been")) if ref in m.visit_refs), None)
+        m = next((m for m in _visible(state["queue"].been, ledger.handled_ids("been")) if ref in m.raw.photo_refs), None)
         if street_map is None or m is None:
             return Response(status_code=404)
         places = m.candidates if choices or not m.match else [m.match]
@@ -344,10 +328,12 @@ def create_app(
 
     @app.post("/api/confirm")
     def confirm(req: ConfirmReq, _=Depends(guard)) -> dict:
-        ledger.confirm(req.model_dump(mode="json"))
+        ledger.confirm(req.model_dump(mode="json", exclude={"found"}))
         for ref in req.visit_refs:
             ledger.mark_dismissed(visit_id(ref), req.name, "been")
         log.info("confirmed: %s id=%s", req.name, req.place_id)
+        if req.found:
+            log.info("it wasn't on the list: %s (%s)", req.name, req.found)
         return {"ok": True}
 
     def deal() -> Queue:
@@ -401,9 +387,10 @@ def create_app(
 
     @app.get("/api/find")
     def find(q: str, ref: str, _=Depends(guard)) -> list[dict]:
-        """Restaurants by name, for photos that no search placed."""
+        """Restaurants by name, for a meal whose list doesn't have the right one."""
         queue = state["queue"]
-        raw = next((v for visits in queue.unplaced for v in visits if v.photo_ref == ref), None)
+        meals = [*(m.raw for m in queue.been), *queue.unplaced]
+        raw = next((r for r in meals if ref in r.photo_refs), None)
         if raw is None:
             raise HTTPException(status_code=404, detail="those photos aren't on the list any more")
         return [_option(c) for c in queue.find(q, raw)]

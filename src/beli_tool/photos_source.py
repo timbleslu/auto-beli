@@ -11,25 +11,31 @@ from typing import Protocol
 from beli_tool.clustering import PhotoPoint
 
 log = logging.getLogger(__name__)
+TIMELINE_M = 150.0  # how far off a position from the Timeline can be
 _BROWSER_TYPES = (".jpg", ".jpeg", ".png", ".gif", ".webp")
 
 
-# Words in the labels Apple Photos puts on food and drink pictures. Matched per
-# word, so "Ice Cream" and "Food" both count. English only: a library in another
+# Words in the labels Apple Photos puts on pictures of food. Matched per word, so
+# "Ice Cream" and "Food" both count. English only: a library in another
 # language yields no True at all, which the pipeline treats as "no evidence".
 _FOOD_WORDS = {
-    "food", "meal", "drink", "beverage", "restaurant", "cafe", "bar", "menu",
-    "dessert", "cake", "pastry", "cream", "bread", "pizza", "pasta", "noodles",
+    "food", "meal", "dessert", "cake", "pastry", "cream", "bread", "pizza", "pasta", "noodles",
     "noodle", "sushi", "seafood", "meat", "steak", "burger", "hamburger",
-    "sandwich", "taco", "salad", "soup", "rice", "cheese", "egg", "coffee", "tea",
-    "wine", "beer", "cocktail", "bowl", "tableware", "chopsticks",
+    "sandwich", "taco", "salad", "soup", "rice", "cheese", "egg",
+}
+# And on what is often next to food, so it takes a look at the picture to know.
+_PERHAPS_WORDS = {
+    "drink", "beverage", "restaurant", "cafe", "bar", "menu", "coffee", "tea",
+    "wine", "beer", "cocktail", "bowl", "plate", "tableware", "chopsticks",
 }
 
 
 def is_food(labels: list[str]) -> bool | None:
-    if not labels:
-        return None
-    return any(_FOOD_WORDS & set(label.lower().split()) for label in labels)
+    """None if the labels don't settle it."""
+    words = {word for label in labels for word in label.lower().split()}
+    if words & _FOOD_WORDS:
+        return True
+    return None if not labels or words & _PERHAPS_WORDS else False
 
 
 def _labels(photo) -> list[str]:
@@ -39,6 +45,19 @@ def _labels(photo) -> list[str]:
         return photo.labels or []
     except Exception:  # noqa: BLE001
         return []
+
+
+def _accuracies(db) -> dict[str, float]:
+    """How many metres off each photo's position could be, as the phone put it."""
+    try:
+        return dict(db.execute(
+            """SELECT ZASSET.ZUUID, more.ZGPSHORIZONTALACCURACY
+               FROM ZASSET JOIN ZADDITIONALASSETATTRIBUTES more ON more.ZASSET = ZASSET.Z_PK
+               WHERE more.ZGPSHORIZONTALACCURACY > 0"""
+        ).fetchall())
+    except Exception as e:  # noqa: BLE001 - osxphotos doesn't offer it, so it may move; same as labels
+        log.info("photo accuracy: %s", type(e).__name__)
+        return {}
 
 
 def _from_a_camera(photo) -> bool:
@@ -101,6 +120,7 @@ class OsxPhotosSource:
         kwargs = {}
         if since is not None:
             kwargs["from_date"] = datetime.combine(since, datetime.min.time())
+        accuracy = _accuracies(db)
         out: list[PhotoPoint] = []
         for i, p in enumerate(db.photos(**kwargs), 1):
             if self._on_progress and i % 500 == 0:
@@ -116,7 +136,10 @@ class OsxPhotosSource:
                 if loc is None:
                     continue
             self._by_uuid[p.uuid] = p
-            out.append(PhotoPoint(id=p.uuid, lat=loc[0], lon=loc[1], taken=p.date, food=food, rough=rough))
+            out.append(PhotoPoint(
+                id=p.uuid, lat=loc[0], lon=loc[1], taken=p.date, food=food, rough=rough,
+                accuracy=TIMELINE_M if rough else accuracy.get(p.uuid, 0.0),
+            ))
         return out
 
     def file_for(self, uuid: str, size: str = "small") -> str | None:
@@ -129,16 +152,29 @@ class OsxPhotosSource:
         p = self._by_uuid.get(uuid)
         if p is None:
             return None
-        copies = sorted(
-            (d for d in p.path_derivatives or [] if d.lower().endswith(_BROWSER_TYPES) and os.path.exists(d)),
-            key=os.path.getsize,
-        )
-        whole = next((f for f in (getattr(p, "path_edited", None), p.path) if f and os.path.exists(f)), None)
+        copies, whole = self._copies(p), self._whole(p)
         if size == "full" or not copies:
             if whole and not whole.lower().endswith(_BROWSER_TYPES):
                 whole = self._as_jpeg(uuid, whole)
             return whole or (copies[-1] if copies else None)
         return copies[0] if size == "small" else copies[-1]
+
+    def smallest(self, uuid: str) -> str | None:
+        """The quickest file to recognize the photo by, whatever its type."""
+        p = self._by_uuid.get(uuid)
+        return next(iter(self._copies(p)), None) or self._whole(p) if p else None
+
+    @staticmethod
+    def _copies(p) -> list[str]:
+        """The versions Photos keeps for showing it, smallest first."""
+        return sorted(
+            (d for d in p.path_derivatives or [] if d.lower().endswith(_BROWSER_TYPES) and os.path.exists(d)),
+            key=os.path.getsize,
+        )
+
+    @staticmethod
+    def _whole(p) -> str | None:
+        return next((f for f in (getattr(p, "path_edited", None), p.path) if f and os.path.exists(f)), None)
 
     def _as_jpeg(self, uuid: str, path: str) -> str | None:
         """iPhone originals are HEIC, which only Safari shows. sips is part of macOS."""

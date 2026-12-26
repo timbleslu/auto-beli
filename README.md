@@ -1,28 +1,28 @@
 # Beli staging tool
 
 Suggests restaurants for you to rank in Beli, so ranking is the only part left
-to do. It matches your geotagged photos against the places you've saved in Beli,
-gives extra weight to places saved around the time the photos were taken, and
-leaves out what you've already ranked. You swipe to confirm each match, type a
-review if you want one, and rank.
+to do. It takes your food photos one meal at a time, finds the places you've saved
+in Beli closest to where they were taken, and leaves out what you've already
+ranked. You swipe to confirm each match, type a review if you want one, and rank.
 
 How a photo becomes a suggestion:
 
-1. Photos taken close together in place and time count as one visit.
-2. Visits with no food in the pictures are left out (Apple Photos has already
-   labelled them), unless they're at a place you saved. So are spots you
-   photograph constantly, like home.
-3. Each remaining visit is matched to a place by distance, whether you saved it,
-   and how close the save was to the visit. If two places are about as likely,
-   the card asks which one it was. If it's one you've already ranked, there's no
-   card.
+1. Only photos that are definitely of food count. Apple Photos has already labelled
+   them, and the image recognition in macOS then has to be sure of it too. That
+   happens on your Mac, once per photo.
+2. One card is one meal: photos taken within 50 m of each other, with no gap of more
+   than 90 minutes. Never two days, never two places. Spots you photograph
+   constantly, like home, are left out.
+3. Distance decides which place it was, and yours come before any others. Every place
+   you saved within a quarter mile is on the list, however long ago you saved it;
+   when you saved it only decides between places that are about as close. If it's
+   clearly one you've already ranked, there's no card.
 4. Each card has a small map of where the photos were taken, and a link to the
    place's pictures on Google Maps.
 
 With a Google Maps Timeline export (optional), food photos that have no location
-are placed by where you were at the time, and a meal-length stop by a place
-you'd just saved gets a card even without photos. Timeline is only trusted to
-about a block: which restaurant Google says you were at is ignored.
+are placed by where you were at the time. Timeline is only trusted to about a
+block: which restaurant Google says you were at is ignored.
 
 Restaurants come from [Overture Maps](https://overturemaps.org), a free public
 dataset with no key, and so do the streets on the maps. Only the areas you've
@@ -92,10 +92,9 @@ Pushing a `v*` tag builds and publishes it via GitHub Actions (`.github/workflow
    week.
 2. The page opens in your browser. Scan the code on it to use your phone too
    (same Wi-Fi); the two stay in step.
-3. **Check**: one card per restaurant, with all your photos of it. Swipe right
-   (or →) if that's the place, left (or ←) if not. Left asks which nearby place it
-   was, and **Look harder** goes on to what you'd saved on Beli around then, up to
-   2 miles away, then 5, then 15.
+3. **Check**: one card per meal. Swipe right (or →) if that's the place, left (or ←)
+   if not. Left asks which nearby place it was. If it isn't listed, type its name, or
+   **Look harder** for what you've saved up to 2 miles away, then 5, then 15.
    **Not food** drops the photos for good; no other answer does. To take only some
    photos off a card, check them first, then say **Not food** or **Somewhere else**.
 4. **Rank**: type a review of a confirmed place, easiest on the laptop. It's kept

@@ -39,9 +39,9 @@ class ThreeVisitSource:
         from datetime import datetime
         from beli_tool.clustering import PhotoPoint
         return [
-            PhotoPoint("a", 40.0, -73.0, datetime(2026, 1, 1, 12, 0)),
-            PhotoPoint("b", 41.0, -74.0, datetime(2026, 2, 1, 12, 0)),
-            PhotoPoint("c", 42.0, -75.0, datetime(2026, 3, 1, 12, 0)),
+            PhotoPoint("a", 40.0, -73.0, datetime(2026, 1, 1, 12, 0), True),
+            PhotoPoint("b", 41.0, -74.0, datetime(2026, 2, 1, 12, 0), True),
+            PhotoPoint("c", 42.0, -75.0, datetime(2026, 3, 1, 12, 0), True),
         ]
 
 
@@ -165,6 +165,7 @@ def test_a_timeline_export_in_the_inbox_is_used(tmp_path):
     import json
     from datetime import date, datetime, timezone
     from fastapi.testclient import TestClient
+    from beli_tool.clustering import PhotoPoint
     from beli_tool.matcher import Save
     from beli_tool.models import PlaceCandidate, RawPlace
 
@@ -186,10 +187,11 @@ def test_a_timeline_export_in_the_inbox_is_used(tmp_path):
 
     class Source(FakeSource):
         def points(self, since=None, locate=None):
-            assert locate(datetime(2026, 3, 4, 0, 20, tzinfo=timezone.utc)) == (40.7, -73.9)
-            return []
+            when = datetime(2026, 3, 4, 0, 20, tzinfo=timezone.utc)
+            assert locate(when) == (40.7, -73.9)
+            return [PhotoPoint("p", *locate(when), when, True, rough=True, accuracy=150)]
 
     cfg = Config(api_key="k", saved_dir=tmp_path, db_path=tmp_path / "l.sqlite")
     app, _ = build_app_from_config(cfg, photo_source=Source(), client=FakeClient(), account=Account())
     (card,) = TestClient(app).get("/api/queue").json()["been"]
-    assert card["name"] == "Dhamaka" and "1 h 0 min" in card["note"]
+    assert card["name"] == "Dhamaka" and "Timeline" in card["note"]

@@ -1,27 +1,48 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date
 
 from beli_tool.clustering import Cluster, PhotoPoint, cluster_photos
 from beli_tool.models import RawPlace
 from beli_tool.photos_source import PhotoSource
 
+# Photographed on this many different days = home or work, not a restaurant.
+_HOME_DAYS = 15
+
+
 def collect_photos(
-    source: PhotoSource,
-    since: date | None = None,
-    locate=None,
-    radius_m: float = 75.0,
-    time_gap_hours: float = 6.0,
+    source: PhotoSource, since: date | None = None, locate=None, sure=None, dropped=frozenset()
 ) -> list[RawPlace]:
-    clusters = cluster_photos(source.points(since, locate) if locate else source.points(since), radius_m, time_gap_hours)
-    return [visit_from(c.points) for c in clusters]
+    """The meals in the photo library: pictures of food, taken at one spot, close together.
+
+    ``sure`` looks at the pictures themselves and says which are definitely food.
+    ``dropped`` are photos the user said aren't.
+    """
+    points = source.points(since, locate) if locate else source.points(since)
+    days: dict[tuple, set[date]] = defaultdict(set)
+    for p in points:
+        if not p.rough:
+            days[_block(p)].add(p.taken.date())
+    # No food label anywhere means that the labels can't be read (another language, a
+    # new macOS), not that nobody ever ate.
+    labelled = any(p.food for p in points)
+    maybe = [p for p in points if p.id not in dropped and (p.food or p.food is None or not labelled)]
+    food = sure(maybe) if sure else {p.id for p in maybe}
+    meals = [visit_from(c.points) for c in cluster_photos([p for p in maybe if p.id in food])]
+    for meal in meals:
+        meal.home = any(len(days[_block(p)]) >= _HOME_DAYS for p in meal.points)
+    return meals
+
+
+def _block(p: PhotoPoint) -> tuple[float, float]:
+    return round(p.lat, 3), round(p.lon, 3)  # roughly a 100 m square
 
 
 def visit_from(points: list[PhotoPoint]) -> RawPlace:
-    """One visit, from photos taken around the same time and place."""
+    """One meal, from its photos."""
     c = Cluster(points)
-    # Chronological, food pictures first: they say where this was fastest.
-    refs = [p.id for p in sorted(points, key=lambda p: not p.food)]
+    refs = [p.id for p in points]
     return RawPlace(
         source="photos",
         lat=c.lat,
@@ -31,7 +52,7 @@ def visit_from(points: list[PhotoPoint]) -> RawPlace:
         photo_ref=refs[0],
         photo_refs=refs,
         points=points,
-        food=c.food,
+        accuracy=c.accuracy,
         rough=c.rough,
         note="These photos have no location, so your Timeline placed them." if c.rough else None,
     )

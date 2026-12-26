@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from beli_tool import __version__
 from beli_tool.beli_account import FAILURES, BeliAccount
 from beli_tool.config import LOG_PATH, Config, load_config
+from beli_tool.food import SURE, FoodCheck
 from beli_tool.ledger import Ledger
 from beli_tool.logsetup import setup_logging
 from beli_tool.maps_collector import collect_maps
@@ -39,12 +40,10 @@ log = logging.getLogger(__name__)
 # Where a file sent to this Mac lands.
 _DOWNLOADS = (Path.home() / "Downloads", Path.home() / "Desktop")
 _LEFT_OUT = {
-    "no_food": "no food in the photos",
     "home": "a spot you photograph all the time, like home or work",
     "older": "over the max_visits limit in config.toml",
     "ranked": "already ranked in Beli",
     "no_place": "nowhere to eat nearby",
-    "rough": "no location in the photos, and not near a place you'd just saved",
 }
 
 
@@ -76,7 +75,9 @@ def started_using_beli(beli: list[Save]) -> date | None:
     return min(days).replace(day=1) if days else None
 
 
-def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount) -> Queue:
+def scan(
+    cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount, food: FoodCheck
+) -> Queue:
     """Collect from every source and match them. Repeatable: /api/rescan calls
     this again on the same ledger and cache, so a rescan is cheap and picks up
     newly-added photos or CSVs without a restart."""
@@ -86,6 +87,9 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
     print(f"  {len(beli) - ranked} saved, {ranked} already ranked.", flush=True)
     for line in [notice] if notice else account.missing:
         print(f"  {line}", flush=True)
+    lost = sum(s.position is None for s in beli)
+    if lost:
+        print(f"  Beli has no location for {lost} of them, so those only match by name.", flush=True)
 
     maps_places = collect_maps(cfg.saved_dir)
     if maps_places:
@@ -95,19 +99,29 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
     window = f" taken since {since:%B %-d, %Y}" if since else " from your whole library"
     print(f"Reading photos{window}…", flush=True)
     timeline, about = find_timeline(cfg.saved_dir, *_DOWNLOADS)
-    photo_raws = collect_photos(photo_source, since, timeline.where if timeline else None)
-    print(f"\r  {len(photo_raws)} photo visit(s) found.", flush=True)
+    dropped = ledger.not_food()
+    photo_raws = collect_photos(
+        photo_source, since, timeline.where if timeline else None, food.sure if food.works else None, dropped
+    )
+    photos = sum(r.photo_count for r in photo_raws)
+    print(f"\r  {len(photo_raws)} meals found, with {photos} photos of food.", flush=True)
+    if food.works:  # how it does on what the user already answered
+        confirmed = {photo for place in [*ledger.to_rank(), *ledger.done()] for photo in place["photo_refs"]}
+        for answer, ids in (("Not food", dropped), ("Yes", confirmed - dropped)):
+            scores = food.scores(ids).values()
+            if scores:
+                passed = sum(score >= SURE for score in scores)
+                print(f'  Of {len(scores)} photos you answered "{answer}" to, {passed} pass the food check.', flush=True)
+                log.info("food check: %d of %d photos answered %s pass", passed, len(scores), answer)
     if about:
         print(f"  {about}", flush=True)
-    if timeline:
-        photo_raws += timeline.visits(photo_raws, since)
 
     if cfg.provider == "google":
         print("Matching with Google Places…", flush=True)
     else:
         print("Matching. New areas are downloaded first, which can take a minute…", flush=True)
     log.info(
-        "scan: %d in Beli (%d ranked), %d in Google Maps, %d photo visit(s)%s",
+        "scan: %d in Beli (%d ranked), %d in Google Maps, %d meal(s)%s",
         len(beli),
         ranked,
         len(maps_places),
@@ -126,7 +140,7 @@ def scan(cfg: Config, photo_source, client, ledger: Ledger, account: BeliAccount
     queue.notice = " ".join(n for n in (notice, queue.notice) if n) or None
     print(flush=True)
     for reason, n in queue.left_out.items():
-        print(f"  Left out {n} visit(s): {_LEFT_OUT[reason]}.", flush=True)
+        print(f"  Left out {n} meal(s): {_LEFT_OUT[reason]}.", flush=True)
     hits = getattr(client, "hits", 0)
     if hits:
         print(f"  {hits} lookup(s) served from cache — no API charge.", flush=True)
@@ -160,10 +174,14 @@ def build_app_from_config(
                 cfg.db_path.with_name("restaurants.sqlite"), names=OsmClient(cache=cache)
             )
     ledger = Ledger(cfg.db_path)
+    food = FoodCheck(
+        getattr(photo_source, "smallest", lambda photo: None), cfg.db_path.with_name("food.sqlite"),
+        on_progress=lambda n, total: print(f"\r  looking for food in photo {n} of {total}…", end="", flush=True),
+    )
     account = account or BeliAccount(cfg.db_path.parent)
 
     def rebuild() -> Queue:
-        return scan(cfg, photo_source, client, ledger, account)
+        return scan(cfg, photo_source, client, ledger, account, food)
 
     queue = rebuild()
     photo_resolver = getattr(photo_source, "file_for", None)

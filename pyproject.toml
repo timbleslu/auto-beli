@@ -13,6 +13,7 @@ dependencies = [
   "segno>=1.6",
   "pyarrow>=17",
   "pmtiles>=3.4",
+  "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]
