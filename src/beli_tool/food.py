@@ -12,7 +12,9 @@ from beli_tool.clustering import PhotoPoint
 
 log = logging.getLogger(__name__)
 
-SURE = 0.6  # how sure it has to be, from 0 to 1
+# How sure it has to be, from 0 to 1. Of 700 pictures of dishes 89% score higher than this,
+# and of 900 pictures without food or tableware none do (the highest is 0.03).
+SURE = 0.1
 _WORKERS = 4
 
 

@@ -46,7 +46,7 @@ def test_only_pictures_of_food_are_on_a_card():
 
 
 def test_what_the_labels_call_food_has_to_look_like_it_too():
-    looks = {"dish": 0.98, "receipt": 0.1, "new": 0.9}
+    looks = {"dish": 0.98, "receipt": 0.03, "new": 0.9}
     seen = []
 
     def look(path):

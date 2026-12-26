@@ -86,6 +86,7 @@ def test_is_food_reads_labels_word_by_word():
     assert is_food(["Outdoor", "Ice Cream"]) is True
     assert is_food(["Barn", "Sky"]) is False  # "bar" inside "barn" is not a bar
     assert is_food([]) is None  # not analysed yet: no evidence either way
+    assert is_food(["Tableware", "Bar"]) is None  # perhaps a dish, perhaps a drink with friends
 
 
 def test_unreadable_labels_do_not_stop_the_scan():

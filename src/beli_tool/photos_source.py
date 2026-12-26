@@ -15,22 +15,27 @@ TIMELINE_M = 150.0  # how far off a position from the Timeline can be
 _BROWSER_TYPES = (".jpg", ".jpeg", ".png", ".gif", ".webp")
 
 
-# Words in the labels Apple Photos puts on food and drink pictures. Matched per
-# word, so "Ice Cream" and "Food" both count. English only: a library in another
+# Words in the labels Apple Photos puts on pictures of food. Matched per word, so
+# "Ice Cream" and "Food" both count. English only: a library in another
 # language yields no True at all, which the pipeline treats as "no evidence".
 _FOOD_WORDS = {
-    "food", "meal", "drink", "beverage", "restaurant", "cafe", "bar", "menu",
-    "dessert", "cake", "pastry", "cream", "bread", "pizza", "pasta", "noodles",
+    "food", "meal", "dessert", "cake", "pastry", "cream", "bread", "pizza", "pasta", "noodles",
     "noodle", "sushi", "seafood", "meat", "steak", "burger", "hamburger",
-    "sandwich", "taco", "salad", "soup", "rice", "cheese", "egg", "coffee", "tea",
-    "wine", "beer", "cocktail", "bowl", "tableware", "chopsticks",
+    "sandwich", "taco", "salad", "soup", "rice", "cheese", "egg",
+}
+# And on what is often next to food, so it takes a look at the picture to know.
+_PERHAPS_WORDS = {
+    "drink", "beverage", "restaurant", "cafe", "bar", "menu", "coffee", "tea",
+    "wine", "beer", "cocktail", "bowl", "plate", "tableware", "chopsticks",
 }
 
 
 def is_food(labels: list[str]) -> bool | None:
-    if not labels:
-        return None
-    return any(_FOOD_WORDS & set(label.lower().split()) for label in labels)
+    """None if the labels don't settle it."""
+    words = {word for label in labels for word in label.lower().split()}
+    if words & _FOOD_WORDS:
+        return True
+    return None if not labels or words & _PERHAPS_WORDS else False
 
 
 def _labels(photo) -> list[str]:
