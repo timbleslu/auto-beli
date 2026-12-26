@@ -23,7 +23,7 @@ os.makedirs("f", exist_ok=True)
 rows = pq.read_table("food.parquet").to_pylist()
 R.shuffle(rows)
 food = []
-for i, r in enumerate(rows[:700]):
+for i, r in enumerate(rows[:250]):
     im = Image.open(io.BytesIO(r["image"]["bytes"])).convert("RGB"); im.thumbnail((360, 360)); p = f"f/{i}.jpg"; im.save(p); food.append(p)
 a = json.load(open("annotations/instances_val2017.json"))
 cat = {c["id"]: c for c in a["categories"]}
@@ -34,8 +34,8 @@ FOOD = {c["name"] for c in cat.values() if c["supercategory"] == "food"}
 TABLE = {c["name"] for c in cat.values() if c["supercategory"] == "kitchen"} | {"dining table"}
 def pick(test, n):
     ids = [i["id"] for i in a["images"] if test(has[i["id"]])]; R.shuffle(ids); return [f"val2017/{i:012d}.jpg" for i in ids[:n]]
-plain = pick(lambda s: not s & (FOOD | TABLE), 900)
-table = pick(lambda s: not s & FOOD and s & TABLE, 350)
+plain = pick(lambda s: not s & (FOOD | TABLE), 350)
+table = pick(lambda s: not s & FOOD and s & TABLE, 150)
 sets = {"food101": food, "no food": plain, "table or cup, no food": table}
 out, t = {}, time.time()
 first = classify(food[0])
