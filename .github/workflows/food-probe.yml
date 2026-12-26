@@ -1,0 +1,21 @@
+name: food probe
+on:
+  push:
+    branches: [claude/gracious-fermi-jq9j3a]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -q pyobjc-framework-Vision pyobjc-framework-Quartz pyarrow pillow
+      - run: |
+          curl -sSfL -o food.parquet https://huggingface.co/datasets/ethz/food101/resolve/main/data/validation-00000-of-00003.parquet &
+          curl -sSfL -o ann.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip &
+          curl -sSfL -o val.zip http://images.cocodataset.org/zips/val2017.zip &
+          wait; ls -la; unzip -q val.zip; unzip -q ann.zip annotations/instances_val2017.json
+      - run: python .github/probe/probe.py
